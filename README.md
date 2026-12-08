@@ -19,9 +19,8 @@ The real piece and its usual ghost (a colored outline) are always visible.
 
 **Board** (right thumb):
 
-- **Press and drag:** a floating piece follows your finger, and a white-outlined ghost shows where it will land. Release to hard drop.
-- **Tap:** hard drops after a quarter second, the wait for a possible second tap.
-- **Double tap and hold (unity mode):** the real piece moves toward the floating piece, one left, right or down step at a time, for tucks and spins. Rotate on the pad while holding to spin; the piece stays put until your finger moves again. Release to drop.
+- **Press and drag:** a floating piece follows your finger, the real piece follows it sideways, and a white-outlined ghost shows where it will land. Release to hard drop. A tap drops right away.
+- **Unity mode:** while holding the board, tap the pad. The real piece now moves toward the floating piece in both directions, one left, right or down step at a time, for tucks and spins. Swipe the pad to spin; the piece stays put until your finger moves again. Tap the pad again to leave unity mode, or release to drop.
 - **Cancel:** drag off the play area (onto the pad or the top bar) and release.
 
 ## Rules

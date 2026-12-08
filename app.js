@@ -4,10 +4,7 @@
   const E = window.Engine;
 
   const SWIPE_PX = 22;       // movement that counts as a swipe on the pad
-  const TAP_MS = 200;        // a press this short and still is a tap
-  const TAP_PX = 12;
-  const DOUBLE_MS = 250;     // how long a tap waits for a second press
-  const DOUBLE_PX = 60;
+  const PAD_TAP_MS = 400;    // longer than this is a resting thumb, not a tap
   const STEP_MS = 30;        // unity mode: one emulated key press per step
   const LIFT_CELLS = 2;      // floating piece sits this far above the finger
   const HUD_PX = 70;
@@ -27,14 +24,12 @@
   let board, nextFromBag, queue, piece, held, canHold, lines, pieces, over;
   let cursor = null;    // finger on the board
   let swipe = null;     // finger on the pad
-  let pending = null;   // a tap waiting to see whether it is a double tap
   let flash = null;     // last pad action, shown briefly
   let view;
 
   // ---- game ----
 
   function reset() {
-    clearPending();
     clearInterval(cursor && cursor.timer);
     cursor = null;
     swipe = null;
@@ -100,7 +95,6 @@
   }
 
   function act(name) {
-    flushPending();
     if (over) return;
     if (name === 'hold') {
       if (!hold()) return;
@@ -112,6 +106,7 @@
       // until the finger moves again.
       if (cursor && cursor.unity) cursor.frozen = { x: cursor.x, y: cursor.y };
     }
+    follow();
     flash = { name, until: performance.now() + 250 };
     setTimeout(draw, 260);
     draw();
@@ -153,11 +148,16 @@
 
   // Where the piece ends up if the finger lifts now, or null.
   function planned() {
-    if (over) return null;
-    if (!cursor) return pending ? pending.target : null;
+    if (over || !cursor) return null;
     if (!inPlay(cursor.x, cursor.y)) return null;
     if (cursor.unity) return E.drop(board, cursor.frozen ? piece : tracking().goal);
-    return E.drop(board, E.shiftTo(board, piece, snapped().column));
+    return E.drop(board, piece);
+  }
+
+  // Outside unity mode the physical piece tracks the finger sideways only.
+  function follow() {
+    if (!cursor || cursor.unity || over || !inPlay(cursor.x, cursor.y)) return;
+    piece = E.shiftTo(board, piece, snapped().column);
   }
 
   function step() {
@@ -168,31 +168,24 @@
     draw();
   }
 
-  function clearPending() {
-    if (pending) clearTimeout(pending.timer);
-    pending = null;
-  }
-
-  function flushPending() {
-    if (!pending) return;
-    const { target } = pending;
-    clearPending();
-    lockPiece(target);
-  }
-
   function startCursor(id, x, y) {
-    let unity = false;
-    if (pending) {
-      if (Math.hypot(x - pending.x, y - pending.y) <= DOUBLE_PX) {
-        unity = true;
-        clearPending();
-      } else {
-        flushPending();
-        if (over) return;
-      }
+    cursor = { id, x, y, unity: false, frozen: null };
+    follow();
+    draw();
+  }
+
+  // Tapping the pad while the board is held switches unity mode.
+  function toggleUnity() {
+    if (!cursor || over) return;
+    cursor.unity = !cursor.unity;
+    cursor.frozen = null;
+    clearInterval(cursor.timer);
+    if (cursor.unity) {
+      cursor.timer = setInterval(step, STEP_MS);
+    } else {
+      respawn();   // back to the top, then sideways to the finger again
+      follow();
     }
-    cursor = { id, x, y, startX: x, startY: y, at: performance.now(), moved: false, unity, frozen: null };
-    if (unity) cursor.timer = setInterval(step, STEP_MS);
     draw();
   }
 
@@ -200,30 +193,22 @@
     const wasIn = inPlay(cursor.x, cursor.y);
     cursor.x = x;
     cursor.y = y;
-    if (Math.hypot(x - cursor.startX, y - cursor.startY) > TAP_PX) cursor.moved = true;
     const f = cursor.frozen;
     if (f && Math.hypot(x - f.x, y - f.y) > view.cell / 2) cursor.frozen = null;
-    // Leaving the play area cancels; in unity mode the piece goes back up.
-    if (cursor.unity && wasIn && !inPlay(x, y)) {
+    // Leaving the play area cancels and puts the piece back at the top.
+    if (wasIn && !inPlay(x, y)) {
       respawn();
       cursor.frozen = null;
     }
+    follow();
     draw();
   }
 
   function endCursor(commit) {
     const target = commit ? planned() : null;
-    const done = cursor;
-    clearInterval(done.timer);
+    clearInterval(cursor.timer);
     cursor = null;
-    if (target) {
-      const tap = !done.unity && !done.moved && performance.now() - done.at < TAP_MS;
-      if (tap) {
-        pending = { target, x: done.x, y: done.y, timer: setTimeout(flushPending, DOUBLE_MS) };
-      } else {
-        lockPiece(target);
-      }
-    }
+    if (target) lockPiece(target);
     draw();
   }
 
@@ -241,7 +226,7 @@
     if (y < HUD_PX) return;
     if (x < view.pad) {
       if (swipe) return;
-      swipe = { id: e.pointerId, x, y, done: false };
+      swipe = { id: e.pointerId, x, y, done: false, at: performance.now() };
     } else {
       if (cursor) return;
       startCursor(e.pointerId, x, y);
@@ -265,7 +250,9 @@
   canvas.addEventListener('pointerup', e => {
     if (swipe && e.pointerId === swipe.id) {
       swipeMove(...point(e));
+      if (!swipe.done && performance.now() - swipe.at < PAD_TAP_MS) toggleUnity();
       swipe = null;
+      draw();
     } else if (cursor && e.pointerId === cursor.id) {
       moveCursor(...point(e));
       endCursor(true);
@@ -275,12 +262,17 @@
   canvas.addEventListener('pointercancel', e => {
     if (swipe && e.pointerId === swipe.id) swipe = null;
     else if (cursor && e.pointerId === cursor.id) {
-      if (cursor.unity) respawn();
+      respawn();
       endCursor(false);
     }
   });
 
   document.addEventListener('contextmenu', e => e.preventDefault());
+  // iOS ignores the CSS opt-outs for its text magnifier; cancelling the touch
+  // events stops it. Pointer events still fire.
+  for (const type of ['touchstart', 'touchmove', 'touchend']) {
+    canvas.addEventListener(type, e => e.preventDefault(), { passive: false });
+  }
   document.getElementById('restart').addEventListener('click', reset);
   overEl.addEventListener('click', reset);
 
@@ -365,6 +357,11 @@
     label('ccw', '← ccw', pad / 2, mid - 12);
     label('cw', 'cw →', pad / 2, mid + 12);
     label('flip', '↓ 180', pad / 2, mid + 60);
+    if (cursor) {
+      const on = cursor.unity;
+      text(on ? 'UNITY ON' : 'tap: unity', pad / 2, mid + 110, on ? '#fff' : '#8a93ad',
+        (on ? '700 ' : '') + '13px system-ui, sans-serif');
+    }
     [['LINES', lines], ['PIECES', pieces]].forEach(([name, value], i) => {
       text(name, pad / 2, HUD_PX + 24 + i * 46);
       text(String(value), pad / 2, HUD_PX + 42 + i * 46, '#e8ebf5', '600 18px system-ui, sans-serif');
@@ -413,7 +410,7 @@
     });
 
     // Physical piece: dimmed while only the ghosts are being steered.
-    ctx.globalAlpha = (cursor && !cursor.unity) || pending ? 0.25 : 1;
+    ctx.globalAlpha = cursor && !cursor.unity ? 0.25 : 1;
     eachCell(piece, (px, py) => square(px, py, cell, COLORS[piece.type]));
     ctx.globalAlpha = 1;
 
