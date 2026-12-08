@@ -4,7 +4,7 @@
 
   const KEYS = 9;
   const FLICK_PX = 22;        // movement needed to count as a flick
-  const LONG_PRESS_MS = 400;  // reaches column 10 with a vertical I
+  const LONG_PRESS_MS = 400;  // reaches column 9 with a vertical I
   const SHOWN_ROWS = 22;      // 20 visible plus 2 spawn rows
   const PREVIEWS = 5;
   const LABEL_PX = 18;        // room under the board for column numbers
@@ -165,7 +165,7 @@
   for (let i = 0; i < KEYS; i++) {
     const el = document.createElement('div');
     el.className = 'key';
-    el.textContent = i + 1;
+    el.textContent = i;
     el.style.gridColumn = `${i + 1} / span 2`;
     el.style.gridRow = (i % 2) + 1;
     el.addEventListener('pointerdown', e => onDown(e, el, i));
@@ -283,7 +283,7 @@
     if (piece) drawPiece(piece, 'solid');
     if (target) drawPiece(target, 'ghost');
 
-    // Column numbers match the keys; "9+" is key 9 held (vertical I).
+    // Column numbers match the keys; "8+" is key 8 held (vertical I).
     if (numbers) {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
@@ -291,7 +291,7 @@
         const active = press && Math.min(col, KEYS - 1) === press.column && col < KEYS;
         ctx.font = (active ? '700 ' : '') + '12px system-ui, sans-serif';
         ctx.fillStyle = active ? '#fff' : '#8a93ad';
-        ctx.fillText(col < KEYS ? String(col + 1) : '9+', x + (col + 0.5) * cell, y + SHOWN_ROWS * cell + 4);
+        ctx.fillText(col < KEYS ? String(col) : '8+', x + (col + 0.5) * cell, y + SHOWN_ROWS * cell + 4);
       }
     }
 
