@@ -1,9 +1,11 @@
-// v2: a swipe pad on the left rotates and holds; touching the board places.
+// v2: a swipe pad on the left rotates; touching the board places or holds.
 (function () {
   'use strict';
   const E = window.Engine;
 
   const SWIPE_PX = 22;       // movement that counts as a swipe on the pad
+  const FLICK_MS = 300;      // a board press this short, moving up, means hold
+  const FLICK_PX = 40;
   const PAD_TAP_MS = 400;    // longer than this is a resting thumb, not a tap
   const STEP_MS = 30;        // unity mode: one emulated key press per step
   const LIFT_CELLS = 2;      // floating piece sits this far above the finger
@@ -96,16 +98,12 @@
 
   function act(name) {
     if (over) return;
-    if (name === 'hold') {
-      if (!hold()) return;
-    } else {
-      const turned = E.rotate(board, piece, { cw: 1, ccw: 3, flip: 2 }[name]);
-      if (!turned) return;
-      piece = turned;
-      // Don't let tracking pull a kicked piece back out of its slot
-      // until the finger moves again.
-      if (cursor && cursor.unity) cursor.frozen = { x: cursor.x, y: cursor.y };
-    }
+    const turned = E.rotate(board, piece, { cw: 1, ccw: 3, flip: 2 }[name]);
+    if (!turned) return;
+    piece = turned;
+    // Don't let tracking pull a kicked piece back out of its slot
+    // until the finger moves again.
+    if (cursor && cursor.unity) cursor.frozen = { x: cursor.x, y: cursor.y };
     follow();
     flash = { name, until: performance.now() + 250 };
     setTimeout(draw, 260);
@@ -169,7 +167,7 @@
   }
 
   function startCursor(id, x, y) {
-    cursor = { id, x, y, unity: false, frozen: null };
+    cursor = { id, x, y, startX: x, startY: y, at: performance.now(), unity: false, frozen: null };
     follow();
     draw();
   }
@@ -201,6 +199,20 @@
       cursor.frozen = null;
     }
     follow();
+    draw();
+  }
+
+  function flickedUp() {
+    const up = cursor.startY - cursor.y;
+    return !cursor.unity && performance.now() - cursor.at < FLICK_MS &&
+      up >= FLICK_PX && up > Math.abs(cursor.x - cursor.startX) * 1.5;
+  }
+
+  // A flick never drops, even when hold is already used up.
+  function flickHold() {
+    clearInterval(cursor.timer);
+    cursor = null;
+    if (!hold()) respawn();
     draw();
   }
 
@@ -239,7 +251,7 @@
     if (swipe.done || Math.hypot(dx, dy) < SWIPE_PX) return;
     swipe.done = true;   // one action per touch, fired without waiting for release
     if (Math.abs(dx) > Math.abs(dy)) act(dx > 0 ? 'cw' : 'ccw');
-    else act(dy > 0 ? 'flip' : 'hold');
+    else if (dy > 0) act('flip');
   }
 
   canvas.addEventListener('pointermove', e => {
@@ -255,7 +267,8 @@
       draw();
     } else if (cursor && e.pointerId === cursor.id) {
       moveCursor(...point(e));
-      endCursor(true);
+      if (flickedUp()) flickHold();
+      else endCursor(true);
     }
   });
 
@@ -339,6 +352,7 @@
     const { w, pad } = view;
     text('HOLD', pad / 2, 12);
     if (held) drawPreview(held, pad / 2, 28, 12, canHold ? 1 : 0.35);
+    else text('flick ↑', pad / 2, 34, '#5f6884');
     const space = (w - pad - 46) / PREVIEWS;
     const size = Math.min(12, Math.floor(space / 4.5));
     text('NEXT', pad + space / 2, 12);
@@ -353,7 +367,6 @@
     const lit = flash && performance.now() < flash.until ? flash.name : null;
     const label = (name, str, x, y) =>
       text(str, x, y, lit === name ? '#fff' : '#5f6884', (lit === name ? '700 ' : '') + '13px system-ui, sans-serif');
-    label('hold', '↑ hold', pad / 2, mid - 60);
     label('ccw', '← ccw', pad / 2, mid - 12);
     label('cw', 'cw →', pad / 2, mid + 12);
     label('flip', '↓ 180', pad / 2, mid + 60);
