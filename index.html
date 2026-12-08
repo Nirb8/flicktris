@@ -9,19 +9,11 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <main id="game">
+  <main id="stage">
     <canvas id="screen"></canvas>
-    <div id="buttons">
-      <button id="restart" type="button">Restart</button>
-      <button id="soft" type="button" aria-pressed="false">Soft</button>
-      <button id="numbers" type="button" aria-pressed="true" aria-label="Column numbers">123</button>
-    </div>
+    <button id="restart" type="button" aria-label="Restart">⟲</button>
     <button id="over" type="button" hidden>Game over<br><small>tap to restart</small></button>
   </main>
-  <footer id="controls">
-    <div id="hint"></div>
-    <div id="keys"></div>
-  </footer>
   <script src="engine.js"></script>
   <script src="app.js"></script>
 </body>

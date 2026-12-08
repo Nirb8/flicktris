@@ -1,56 +1,52 @@
+// v2: a swipe pad on the left rotates and holds; touching the board places.
 (function () {
   'use strict';
   const E = window.Engine;
 
-  const KEYS = 9;
-  const FLICK_PX = 22;        // movement needed to count as a flick
-  const LONG_PRESS_MS = 400;  // reaches column 9 with a vertical I
-  const SHOWN_ROWS = 22;      // 20 visible plus 2 spawn rows
+  const SWIPE_PX = 22;       // movement that counts as a swipe on the pad
+  const TAP_MS = 200;        // a press this short and still is a tap
+  const TAP_PX = 12;
+  const DOUBLE_MS = 250;     // how long a tap waits for a second press
+  const DOUBLE_PX = 60;
+  const STEP_MS = 30;        // unity mode: one emulated key press per step
+  const LIFT_CELLS = 2;      // floating piece sits this far above the finger
+  const HUD_PX = 70;
+  const SHOWN_ROWS = 22;     // 20 visible plus 2 spawn rows
+  const MARGIN_ROWS = 3;     // touchable space under the board
   const PREVIEWS = 5;
-  const LABEL_PX = 18;        // room under the board for column numbers
 
   const COLORS = {
     I: '#31c7ef', O: '#f7d308', T: '#ad4d9c', S: '#42b642',
     Z: '#ef2029', J: '#4d6dd6', L: '#ef7921',
   };
-  const TURNS = { tap: 0, right: 1, left: 3, down: 2 };
-  const NAMES = { tap: 'drop', right: '↻ cw', left: '↺ ccw', down: '180°', up: 'cancel' };
 
   const canvas = document.getElementById('screen');
   const ctx = canvas.getContext('2d');
-  const keysEl = document.getElementById('keys');
-  const hintEl = document.getElementById('hint');
   const overEl = document.getElementById('over');
-  const softBtn = document.getElementById('soft');
-  const numbersBtn = document.getElementById('numbers');
 
-  let board, nextFromBag, queue, piece, lines, pieces, startTime, over;
-  let soft = false;   // soft-drop mode: pieces stay live until tapped again
-  let live = false;   // current piece has been soft dropped
-  let press = null;   // active pointer on a key
-  let numbers = true; // column numbers under the board
-  try { numbers = localStorage.getItem('flicktris.numbers') !== 'off'; } catch (e) { /* storage blocked */ }
+  let board, nextFromBag, queue, piece, held, canHold, lines, pieces, over;
+  let cursor = null;    // finger on the board
+  let swipe = null;     // finger on the pad
+  let pending = null;   // a tap waiting to see whether it is a double tap
+  let flash = null;     // last pad action, shown briefly
+  let view;
+
+  // ---- game ----
 
   function reset() {
+    clearPending();
+    clearInterval(cursor && cursor.timer);
+    cursor = null;
+    swipe = null;
     board = E.emptyBoard();
     nextFromBag = E.makeBag();
     queue = Array.from({ length: PREVIEWS }, nextFromBag);
+    held = null;
     lines = 0;
     pieces = 0;
-    startTime = null;
     over = false;
     overEl.hidden = true;
-    endPress();
     nextPiece();
-  }
-
-  function nextPiece() {
-    const p = E.spawn(queue.shift());
-    queue.push(nextFromBag());
-    live = false;
-    piece = p;
-    if (E.collides(board, p)) gameOver();
-    draw();
   }
 
   function gameOver() {
@@ -58,8 +54,20 @@
     overEl.hidden = false;
   }
 
-  function lockPiece(p) {
-    const result = E.lock(board, p);
+  function enter(type) {
+    piece = E.spawn(type);
+    if (E.collides(board, piece)) gameOver();
+  }
+
+  function nextPiece() {
+    canHold = true;
+    enter(queue.shift());
+    queue.push(nextFromBag());
+    draw();
+  }
+
+  function lockPiece(target) {
+    const result = E.lock(board, target);
     lines += result.cleared;
     pieces++;
     if (result.lockOut) {
@@ -71,133 +79,212 @@
     }
   }
 
-  // ---- gestures ----
-
-  function gestureOf(dx, dy) {
-    if (Math.hypot(dx, dy) < FLICK_PX) return 'tap';
-    if (Math.abs(dx) > Math.abs(dy)) return dx > 0 ? 'right' : 'left';
-    return dy > 0 ? 'down' : 'up';
+  function hold() {
+    if (!canHold) return false;
+    const type = piece.type;
+    if (held) {
+      enter(held);
+    } else {
+      enter(queue.shift());
+      queue.push(nextFromBag());
+    }
+    held = type;
+    canHold = false;
+    return true;
   }
 
-  // The placement the current press would make, or null (cancel / impossible).
+  // Back to the top, keeping the rotation.
+  function respawn() {
+    const fresh = E.spawn(piece.type);
+    piece = E.rotate(board, fresh, piece.rot) || fresh;
+  }
+
+  function act(name) {
+    flushPending();
+    if (over) return;
+    if (name === 'hold') {
+      if (!hold()) return;
+    } else {
+      const turned = E.rotate(board, piece, { cw: 1, ccw: 3, flip: 2 }[name]);
+      if (!turned) return;
+      piece = turned;
+      // Don't let tracking pull a kicked piece back out of its slot
+      // until the finger moves again.
+      if (cursor && cursor.unity) cursor.frozen = { x: cursor.x, y: cursor.y };
+    }
+    flash = { name, until: performance.now() + 250 };
+    setTimeout(draw, 260);
+    draw();
+  }
+
+  // ---- cursor ----
+
+  function inPlay(x, y) {
+    return x >= view.pad && y >= HUD_PX && x <= view.w && y <= view.h;
+  }
+
+  // Top-left pixel of the floating piece's occupied cells, and their extent.
+  function floating() {
+    const cells = E.CELLS[piece.type][piece.rot];
+    const { min, width } = E.extent(piece.type, piece.rot);
+    const ys = cells.map(c => c[1]);
+    const minY = Math.min(...ys);
+    const height = Math.max(...ys) - minY + 1;
+    return {
+      left: cursor.x - (width * view.cell) / 2,
+      top: cursor.y - LIFT_CELLS * view.cell - (height * view.cell) / 2,
+      min,
+      minY,
+    };
+  }
+
+  // The floating piece rounded to the grid, as piece coordinates.
+  function snapped() {
+    const f = floating();
+    const column = Math.round((f.left - view.x) / view.cell);
+    const row = Math.round((f.top - view.y) / view.cell) + (E.H - SHOWN_ROWS);
+    return { column, x: column - f.min, y: row - f.minY };
+  }
+
+  function tracking() {
+    const goal = snapped();
+    return E.reach(board, piece, goal.x, goal.y);
+  }
+
+  // Where the piece ends up if the finger lifts now, or null.
   function planned() {
-    if (!press || over || press.gesture === 'up') return null;
-    const turn = TURNS[press.gesture];
-    const rotated = E.rotate(board, piece, turn);
-    if (!rotated) return null;
-    let column = press.column;
-    if (press.long && column === KEYS - 1 && E.extent(rotated.type, rotated.rot).width === 1) {
-      column = E.W - 1;
+    if (over) return null;
+    if (!cursor) return pending ? pending.target : null;
+    if (!inPlay(cursor.x, cursor.y)) return null;
+    if (cursor.unity) return E.drop(board, cursor.frozen ? piece : tracking().goal);
+    return E.drop(board, E.shiftTo(board, piece, snapped().column));
+  }
+
+  function step() {
+    if (!cursor || cursor.frozen || over || !inPlay(cursor.x, cursor.y)) return;
+    const { path } = tracking();
+    if (!path.length) return;
+    piece = path[0];
+    draw();
+  }
+
+  function clearPending() {
+    if (pending) clearTimeout(pending.timer);
+    pending = null;
+  }
+
+  function flushPending() {
+    if (!pending) return;
+    const { target } = pending;
+    clearPending();
+    lockPiece(target);
+  }
+
+  function startCursor(id, x, y) {
+    let unity = false;
+    if (pending) {
+      if (Math.hypot(x - pending.x, y - pending.y) <= DOUBLE_PX) {
+        unity = true;
+        clearPending();
+      } else {
+        flushPending();
+        if (over) return;
+      }
     }
-    // A live piece rotates in place; a tap or flick does not also move it.
-    if (live && turn !== 0) return E.drop(board, rotated);
-    return E.drop(board, E.shiftTo(board, rotated, column));
+    cursor = { id, x, y, startX: x, startY: y, at: performance.now(), moved: false, unity, frozen: null };
+    if (unity) cursor.timer = setInterval(step, STEP_MS);
+    draw();
   }
 
-  function commit() {
-    const target = planned();
-    if (!target) return;
-    if (startTime === null) startTime = performance.now();
-    if (!soft) return lockPiece(target);
-    // Soft mode: a tap that would not move a live piece locks it.
-    const stays = live && press.gesture === 'tap' && target.x === piece.x && target.y === piece.y;
-    if (stays) return lockPiece(piece);
-    piece = target;
-    live = true;
-  }
-
-  function updateHint() {
-    if (!press) {
-      hintEl.textContent = soft
-        ? 'soft: flick rotates in place · tap own column to lock'
-        : 'tap drop · ←→ rotate · ↓ 180 · ↑ cancel';
-      return;
+  function moveCursor(x, y) {
+    const wasIn = inPlay(cursor.x, cursor.y);
+    cursor.x = x;
+    cursor.y = y;
+    if (Math.hypot(x - cursor.startX, y - cursor.startY) > TAP_PX) cursor.moved = true;
+    const f = cursor.frozen;
+    if (f && Math.hypot(x - f.x, y - f.y) > view.cell / 2) cursor.frozen = null;
+    // Leaving the play area cancels; in unity mode the piece goes back up.
+    if (cursor.unity && wasIn && !inPlay(x, y)) {
+      respawn();
+      cursor.frozen = null;
     }
-    hintEl.textContent = NAMES[press.gesture];
+    draw();
   }
 
-  function endPress() {
-    if (press) {
-      clearTimeout(press.timer);
-      press.el.classList.remove('active', 'cancel');
-      press = null;
+  function endCursor(commit) {
+    const target = commit ? planned() : null;
+    const done = cursor;
+    clearInterval(done.timer);
+    cursor = null;
+    if (target) {
+      const tap = !done.unity && !done.moved && performance.now() - done.at < TAP_MS;
+      if (tap) {
+        pending = { target, x: done.x, y: done.y, timer: setTimeout(flushPending, DOUBLE_MS) };
+      } else {
+        lockPiece(target);
+      }
     }
-    updateHint();
+    draw();
   }
 
-  function onDown(e, el, column) {
+  // ---- input ----
+
+  function point(e) {
+    const r = canvas.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  }
+
+  canvas.addEventListener('pointerdown', e => {
     e.preventDefault();
-    if (press || over) return;
-    el.setPointerCapture(e.pointerId);
-    press = { id: e.pointerId, el, column, x: e.clientX, y: e.clientY, gesture: 'tap', long: false };
-    press.timer = setTimeout(() => {
-      if (press) { press.long = true; draw(); }
-    }, LONG_PRESS_MS);
-    el.classList.add('active');
-    updateHint();
-    draw();
+    if (over) return;
+    const [x, y] = point(e);
+    if (y < HUD_PX) return;
+    if (x < view.pad) {
+      if (swipe) return;
+      swipe = { id: e.pointerId, x, y, done: false };
+    } else {
+      if (cursor) return;
+      startCursor(e.pointerId, x, y);
+    }
+    canvas.setPointerCapture(e.pointerId);
+  });
+
+  function swipeMove(x, y) {
+    const dx = x - swipe.x, dy = y - swipe.y;
+    if (swipe.done || Math.hypot(dx, dy) < SWIPE_PX) return;
+    swipe.done = true;   // one action per touch, fired without waiting for release
+    if (Math.abs(dx) > Math.abs(dy)) act(dx > 0 ? 'cw' : 'ccw');
+    else act(dy > 0 ? 'flip' : 'hold');
   }
 
-  function onMove(e) {
-    if (!press || e.pointerId !== press.id) return;
-    const gesture = gestureOf(e.clientX - press.x, e.clientY - press.y);
-    if (gesture === press.gesture) return;
-    press.gesture = gesture;
-    press.el.classList.toggle('cancel', gesture === 'up');
-    updateHint();
-    draw();
-  }
+  canvas.addEventListener('pointermove', e => {
+    if (swipe && e.pointerId === swipe.id) swipeMove(...point(e));
+    else if (cursor && e.pointerId === cursor.id) moveCursor(...point(e));
+  });
 
-  function onUp(e) {
-    if (!press || e.pointerId !== press.id) return;
-    onMove(e);
-    commit();
-    endPress();
-    draw();
-  }
+  canvas.addEventListener('pointerup', e => {
+    if (swipe && e.pointerId === swipe.id) {
+      swipeMove(...point(e));
+      swipe = null;
+    } else if (cursor && e.pointerId === cursor.id) {
+      moveCursor(...point(e));
+      endCursor(true);
+    }
+  });
 
-  function onCancel(e) {
-    if (!press || e.pointerId !== press.id) return;
-    endPress();
-    draw();
-  }
-
-  for (let i = 0; i < KEYS; i++) {
-    const el = document.createElement('div');
-    el.className = 'key';
-    el.textContent = i;
-    el.style.gridColumn = `${i + 1} / span 2`;
-    el.style.gridRow = (i % 2) + 1;
-    el.addEventListener('pointerdown', e => onDown(e, el, i));
-    el.addEventListener('pointermove', onMove);
-    el.addEventListener('pointerup', onUp);
-    el.addEventListener('pointercancel', onCancel);
-    keysEl.appendChild(el);
-  }
+  canvas.addEventListener('pointercancel', e => {
+    if (swipe && e.pointerId === swipe.id) swipe = null;
+    else if (cursor && e.pointerId === cursor.id) {
+      if (cursor.unity) respawn();
+      endCursor(false);
+    }
+  });
 
   document.addEventListener('contextmenu', e => e.preventDefault());
   document.getElementById('restart').addEventListener('click', reset);
   overEl.addEventListener('click', reset);
-  softBtn.addEventListener('click', () => {
-    soft = !soft;
-    softBtn.setAttribute('aria-pressed', soft);
-    // Leaving soft mode with a piece resting: put it back at spawn.
-    if (!soft && live) { piece = E.spawn(piece.type); live = false; }
-    updateHint();
-    draw();
-  });
-
-  numbersBtn.setAttribute('aria-pressed', numbers);
-  numbersBtn.addEventListener('click', () => {
-    numbers = !numbers;
-    numbersBtn.setAttribute('aria-pressed', numbers);
-    try { localStorage.setItem('flicktris.numbers', numbers ? 'on' : 'off'); } catch (e) { /* storage blocked */ }
-    draw();
-  });
 
   // ---- drawing ----
-
-  let view;
 
   function resize() {
     const box = canvas.parentElement.getBoundingClientRect();
@@ -207,14 +294,18 @@
     canvas.style.width = box.width + 'px';
     canvas.style.height = box.height + 'px';
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    // Leave at least 64px on each side of the board for stats and previews.
-    const cell = Math.floor(Math.min((box.height - 8 - LABEL_PX) / SHOWN_ROWS, (box.width - 128) / E.W));
+    const pad = Math.round(Math.max(84, Math.min(130, box.width * 0.25)));
+    const playW = box.width - pad;
+    const playH = box.height - HUD_PX;
+    const rows = SHOWN_ROWS + MARGIN_ROWS;
+    const cell = Math.floor(Math.min((playW - 20) / E.W, playH / rows));
     view = {
       w: box.width,
       h: box.height,
+      pad,
       cell,
-      x: Math.floor((box.width - cell * E.W) / 2),
-      y: Math.floor((box.height - cell * SHOWN_ROWS - LABEL_PX) / 2),
+      x: pad + Math.floor((playW - cell * E.W) / 2),
+      y: HUD_PX + Math.floor((playH - cell * rows) / 2),
     };
     draw();
   }
@@ -224,114 +315,143 @@
     ctx.fillRect(px + 1, py + 1, size - 2, size - 2);
   }
 
-  function drawPiece(p, style) {
+  // Calls paint(px, py) for each cell of a piece that is on screen.
+  function eachCell(p, paint) {
     const { cell, x, y } = view;
     for (const [cx, cy] of E.CELLS[p.type][p.rot]) {
       const row = p.y + cy - (E.H - SHOWN_ROWS);
-      if (row < 0) continue;
-      const px = x + (p.x + cx) * cell;
-      const py = y + row * cell;
-      if (style === 'ghost') {
-        ctx.fillStyle = COLORS[p.type] + '55';
-        ctx.fillRect(px + 1, py + 1, cell - 2, cell - 2);
-        ctx.strokeStyle = '#fff';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(px + 2, py + 2, cell - 4, cell - 4);
-      } else {
-        square(px, py, cell, COLORS[p.type]);
-      }
+      if (row >= 0) paint(x + (p.x + cx) * cell, y + row * cell);
     }
   }
 
-  function drawPreview(type, cx, top, size) {
+  function drawPreview(type, cx, top, size, alpha) {
     const cells = E.CELLS[type][0];
     const { min, width } = E.extent(type, 0);
     const minY = Math.min(...cells.map(c => c[1]));
+    ctx.globalAlpha = alpha;
     for (const [px, py] of cells) {
       square(cx - (width * size) / 2 + (px - min) * size, top + (py - minY) * size, size, COLORS[type]);
     }
+    ctx.globalAlpha = 1;
   }
 
-  function draw() {
-    if (!view) return;
-    const { w, h, cell, x, y } = view;
-    const bufferRows = SHOWN_ROWS - (E.H - E.HIDDEN);
-    ctx.clearRect(0, 0, w, h);
+  function text(str, x, y, color, font) {
+    ctx.fillStyle = color || '#8a93ad';
+    ctx.font = font || '11px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(str, x, y);
+  }
 
+  function drawHud() {
+    const { w, pad } = view;
+    text('HOLD', pad / 2, 12);
+    if (held) drawPreview(held, pad / 2, 28, 12, canHold ? 1 : 0.35);
+    const space = (w - pad - 46) / PREVIEWS;
+    const size = Math.min(12, Math.floor(space / 4.5));
+    text('NEXT', pad + space / 2, 12);
+    queue.forEach((type, i) => drawPreview(type, pad + space * (i + 0.5), 28, size, 1));
+  }
+
+  function drawPad() {
+    const { pad, h } = view;
+    ctx.fillStyle = swipe ? '#1b2133' : '#131724';
+    ctx.fillRect(0, HUD_PX, pad - 2, h - HUD_PX);
+    const mid = HUD_PX + (h - HUD_PX) * 0.65;
+    const lit = flash && performance.now() < flash.until ? flash.name : null;
+    const label = (name, str, x, y) =>
+      text(str, x, y, lit === name ? '#fff' : '#5f6884', (lit === name ? '700 ' : '') + '13px system-ui, sans-serif');
+    label('hold', '↑ hold', pad / 2, mid - 60);
+    label('ccw', '← ccw', pad / 2, mid - 12);
+    label('cw', 'cw →', pad / 2, mid + 12);
+    label('flip', '↓ 180', pad / 2, mid + 60);
+    [['LINES', lines], ['PIECES', pieces]].forEach(([name, value], i) => {
+      text(name, pad / 2, HUD_PX + 24 + i * 46);
+      text(String(value), pad / 2, HUD_PX + 42 + i * 46, '#e8ebf5', '600 18px system-ui, sans-serif');
+    });
+  }
+
+  function drawBoard() {
+    const { cell, x, y } = view;
+    const buffer = SHOWN_ROWS - (E.H - E.HIDDEN);
     ctx.fillStyle = '#161a26';
-    ctx.fillRect(x, y + bufferRows * cell, E.W * cell, (E.H - E.HIDDEN) * cell);
+    ctx.fillRect(x, y + buffer * cell, E.W * cell, (SHOWN_ROWS - buffer) * cell);
     ctx.strokeStyle = '#252b3d';
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let i = 0; i <= E.W; i++) {
-      ctx.moveTo(x + i * cell + 0.5, y + bufferRows * cell);
+      ctx.moveTo(x + i * cell + 0.5, y + buffer * cell);
       ctx.lineTo(x + i * cell + 0.5, y + SHOWN_ROWS * cell);
     }
-    for (let j = bufferRows; j <= SHOWN_ROWS; j++) {
+    for (let j = buffer; j <= SHOWN_ROWS; j++) {
       ctx.moveTo(x, y + j * cell + 0.5);
       ctx.lineTo(x + E.W * cell, y + j * cell + 0.5);
     }
     ctx.stroke();
-
     for (let row = 0; row < SHOWN_ROWS; row++) {
       board[E.H - SHOWN_ROWS + row].forEach((type, col) => {
         if (type) square(x + col * cell, y + row * cell, cell, COLORS[type]);
       });
     }
+  }
 
+  function draw() {
+    if (!view) return;
+    const { w, h, cell } = view;
+    ctx.clearRect(0, 0, w, h);
+    drawHud();
+    drawPad();
+    drawBoard();
+    if (!piece) return;
+
+    // Standard ghost: where the physical piece would land from where it is.
+    const shadow = E.drop(board, piece);
+    eachCell(shadow, (px, py) => {
+      ctx.strokeStyle = COLORS[shadow.type];
+      ctx.lineWidth = 2;
+      ctx.strokeRect(px + 3, py + 3, cell - 6, cell - 6);
+    });
+
+    // Physical piece: dimmed while only the ghosts are being steered.
+    ctx.globalAlpha = (cursor && !cursor.unity) || pending ? 0.25 : 1;
+    eachCell(piece, (px, py) => square(px, py, cell, COLORS[piece.type]));
+    ctx.globalAlpha = 1;
+
+    // Future ghost: on the grid, where the piece will end up.
     const target = planned();
-    if (piece) drawPiece(piece, 'solid');
-    if (target) drawPiece(target, 'ghost');
-
-    // Column numbers match the keys; "8+" is key 8 held (vertical I).
-    if (numbers) {
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
-      for (let col = 0; col < E.W; col++) {
-        const active = press && Math.min(col, KEYS - 1) === press.column && col < KEYS;
-        ctx.font = (active ? '700 ' : '') + '12px system-ui, sans-serif';
-        ctx.fillStyle = active ? '#fff' : '#8a93ad';
-        ctx.fillText(col < KEYS ? String(col) : '8+', x + (col + 0.5) * cell, y + SHOWN_ROWS * cell + 4);
-      }
+    if (target) {
+      eachCell(target, (px, py) => {
+        square(px, py, cell, COLORS[target.type] + '44');
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(px + 2, py + 2, cell - 4, cell - 4);
+      });
     }
 
-    // Next queue, right of the board.
-    const right = x + E.W * cell;
-    const rightMid = right + (w - right) / 2;
-    const size = Math.min(14, Math.floor((w - right - 8) / 4));
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    ctx.font = '11px system-ui, sans-serif';
-    ctx.fillStyle = '#8a93ad';
-    ctx.fillText('NEXT', rightMid, y + 8);
-    queue.forEach((type, i) => drawPreview(type, rightMid, y + 28 + i * size * 3, size));
-
-    // Stats, left of the board.
-    const seconds = startTime === null ? 0 : (performance.now() - startTime) / 1000;
-    const stats = [
-      ['LINES', lines],
-      ['PIECES', pieces],
-      ['PPS', seconds > 0 ? (pieces / seconds).toFixed(2) : '0.00'],
-    ];
-    stats.forEach(([label, value], i) => {
-      const top = y + h * 0.3 + i * 48;
-      ctx.font = '11px system-ui, sans-serif';
-      ctx.fillStyle = '#8a93ad';
-      ctx.fillText(label, x / 2, top);
-      ctx.font = '600 18px system-ui, sans-serif';
-      ctx.fillStyle = '#e8ebf5';
-      ctx.fillText(String(value), x / 2, top + 15);
-    });
+    // Floating ghost: follows the finger, off the grid.
+    if (cursor && !over) {
+      if (inPlay(cursor.x, cursor.y)) {
+        const f = floating();
+        ctx.globalAlpha = cursor.unity ? 0.4 : 0.65;
+        for (const [cx, cy] of E.CELLS[piece.type][piece.rot]) {
+          square(f.left + (cx - f.min) * cell, f.top + (cy - f.minY) * cell, cell, COLORS[piece.type]);
+        }
+        ctx.globalAlpha = 1;
+        if (cursor.unity) text('UNITY', view.x + (E.W * cell) / 2, view.y + 3 * cell, '#fff', '700 13px system-ui, sans-serif');
+      } else {
+        text('release to cancel', view.x + (E.W * cell) / 2, view.y + 3 * cell, '#ef6b6b', '600 14px system-ui, sans-serif');
+      }
+    }
   }
 
   new ResizeObserver(resize).observe(canvas.parentElement);
   reset();
   resize();
-  setInterval(() => { if (!over && startTime !== null) draw(); }, 250);
 
   // For poking at the game from the console and from tests.
   window.flicktris = {
-    get state() { return { board, piece, queue, lines, pieces, over, live, soft }; },
+    get state() { return { board, piece, queue, held, lines, pieces, over }; },
+    get view() { return view; },
     planned,
     reset,
   };

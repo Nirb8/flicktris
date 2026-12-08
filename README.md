@@ -1,31 +1,37 @@
 # Flicktris
 
-A demo of flick-style Tetris controls, modeled on Japanese flick kana input. One gesture places one piece.
+Experiments in touch controls for modern Tetris.
 
 **Play it:** https://nirb8.github.io/flicktris/
 
-## Controls
+## Current prototype: swipe pad and ghost cursor
 
-The nine keys, numbered 0 to 8, choose the column of the piece's leftmost cell. The keys sit in two staggered rows, in order from left to right. A key past the last legal column uses the last legal column. Hold to preview the landing spot, release to commit.
+**Left pad** (left thumb):
 
-| Gesture | Result |
+| Swipe | Result |
 | --- | --- |
-| Tap | Hard drop, no rotation |
-| Flick right | Clockwise, then hard drop |
-| Flick left | Counterclockwise, then hard drop |
-| Flick down | 180°, then hard drop |
-| Flick up | Cancel |
+| Left | Rotate counterclockwise |
+| Right | Rotate clockwise |
+| Down | 180° |
+| Up | Hold |
 
-- **Vertical I, last column:** hold key 8 until the ghost moves right.
-- **123 button:** shows or hides the column numbers under the board.
-- **Soft button:** for tucks and spins. Pieces drop without locking. Flicks then rotate in place using wall kicks, tapping another column slides toward it, and tapping where the piece already is locks it.
+The real piece and its usual ghost (a colored outline) are always visible.
+
+**Board** (right thumb):
+
+- **Press and drag:** a floating piece follows your finger, and a white-outlined ghost shows where it will land. Release to hard drop.
+- **Tap:** hard drops after a quarter second, the wait for a possible second tap.
+- **Double tap and hold (unity mode):** the real piece moves toward the floating piece, one left, right or down step at a time, for tucks and spins. Rotate on the pad while holding to spin; the piece stays put until your finger moves again. Release to drop.
+- **Cancel:** drag off the play area (onto the pad or the top bar) and release.
 
 ## Rules
 
-SRS rotation and wall kicks (SRS+ kicks for 180°), 7-bag randomizer, five previews, no gravity, no hold.
+SRS rotation and wall kicks (SRS+ kicks for 180°), 7-bag randomizer, hold, five previews, no gravity.
 
-## Hosting on GitHub Pages
+## Earlier prototypes
 
-In the repository, open **Settings → Pages**, choose **Deploy from a branch**, then `main` and `/ (root)`. There is no build step.
+- [v1: flick keys](https://nirb8.github.io/flicktris/archive/v1-flick-keys/) ([source](archive/v1-flick-keys/))
 
-To run locally, open `index.html` in a browser.
+## Hosting
+
+GitHub Pages, deployed from `main` at the root. There is no build step; to run locally, open `index.html` in a browser.

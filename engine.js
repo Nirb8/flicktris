@@ -124,6 +124,30 @@
     return drop(board, shiftTo(board, rotated, column));
   }
 
+  // The position closest to (tx, ty) that left, right and down presses can
+  // reach from p, and the presses (as successive positions) that get there.
+  function reach(board, p, tx, ty) {
+    const score = q => Math.abs(q.x - tx) * 1.5 + Math.abs(q.y - ty);
+    const from = new Map([[p.x + ',' + p.y, null]]);
+    const open = [p];
+    let goal = p;
+    for (let i = 0; i < open.length; i++) {   // breadth first, so ties take fewer presses
+      const q = open[i];
+      if (score(q) < score(goal)) goal = q;
+      // Sideways before down: staying high keeps more places reachable.
+      for (const [dx, dy] of [[-1, 0], [1, 0], [0, 1]]) {
+        const n = { ...q, x: q.x + dx, y: q.y + dy };
+        const key = n.x + ',' + n.y;
+        if (from.has(key) || collides(board, n)) continue;
+        from.set(key, q);
+        open.push(n);
+      }
+    }
+    const path = [];
+    for (let q = goal; q !== p; q = from.get(q.x + ',' + q.y)) path.unshift(q);
+    return { goal, path };
+  }
+
   // Writes the piece into the board and clears full rows.
   function lock(board, p) {
     let aboveField = true;
@@ -159,7 +183,7 @@
 
   const api = {
     W, H, HIDDEN, CELLS, KICKS_JLSTZ, KICKS_I, KICKS_180,
-    emptyBoard, collides, spawn, rotate, extent, shiftTo, drop, plan, lock, makeBag,
+    emptyBoard, collides, spawn, rotate, extent, shiftTo, drop, plan, reach, lock, makeBag,
   };
   if (typeof module !== 'undefined') module.exports = api;
   else root.Engine = api;

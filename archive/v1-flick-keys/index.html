@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0d0f17">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>Flicktris</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="game">
+    <canvas id="screen"></canvas>
+    <div id="buttons">
+      <button id="restart" type="button">Restart</button>
+      <button id="soft" type="button" aria-pressed="false">Soft</button>
+      <button id="numbers" type="button" aria-pressed="true" aria-label="Column numbers">123</button>
+    </div>
+    <button id="over" type="button" hidden>Game over<br><small>tap to restart</small></button>
+  </main>
+  <footer id="controls">
+    <div id="hint"></div>
+    <div id="keys"></div>
+  </footer>
+  <script src="engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
