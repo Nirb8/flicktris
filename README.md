@@ -2,6 +2,8 @@
 
 A demo of flick-style Tetris controls, modeled on Japanese flick kana input. One gesture places one piece.
 
+**Play it:** https://nirb8.github.io/flicktris/
+
 ## Controls
 
 The nine keys choose the column of the piece's leftmost cell. A key past the last legal column uses the last legal column. Hold to preview the landing spot, release to commit.
