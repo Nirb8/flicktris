@@ -6,7 +6,7 @@ A demo of flick-style Tetris controls, modeled on Japanese flick kana input. One
 
 ## Controls
 
-The nine keys choose the column of the piece's leftmost cell. A key past the last legal column uses the last legal column. Hold to preview the landing spot, release to commit.
+The nine keys choose the column of the piece's leftmost cell. The keys sit in two staggered rows, in order from left to right. A key past the last legal column uses the last legal column. Hold to preview the landing spot, release to commit.
 
 | Gesture | Result |
 | --- | --- |
@@ -17,6 +17,7 @@ The nine keys choose the column of the piece's leftmost cell. A key past the las
 | Flick up | Cancel |
 
 - **Vertical I, 10th column:** hold key 9 until the ghost moves right.
+- **123 button:** shows or hides the column numbers under the board.
 - **Soft button:** for tucks and spins. Pieces drop without locking. Flicks then rotate in place using wall kicks, tapping another column slides toward it, and tapping where the piece already is locks it.
 
 ## Rules

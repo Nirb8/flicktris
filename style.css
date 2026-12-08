@@ -25,10 +25,10 @@ body {
   touch-action: none;
 }
 
-/* Game takes the top three quarters, controls the bottom quarter. */
+/* Controls are two staggered rows; the game takes the rest. */
 #game {
   position: relative;
-  flex: 3 1 0;
+  flex: 1 1 0;
   min-height: 0;
   overflow: hidden;
   margin-top: env(safe-area-inset-top);
@@ -37,11 +37,12 @@ body {
 #screen { display: block; position: absolute; top: 0; left: 0; }
 
 #controls {
-  flex: 0 0 25%;
+  flex: 0 0 calc(clamp(160px, 21%, 210px) + env(safe-area-inset-bottom));
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 4px 3px calc(10px + env(safe-area-inset-bottom));
+  /* The side and bottom padding is room to flick outward from the edge keys. */
+  padding: 4px 30px calc(22px + env(safe-area-inset-bottom));
   border-top: 1px solid #252b3d;
 }
 
@@ -53,10 +54,19 @@ body {
   white-space: nowrap;
 }
 
-#keys { flex: 1; display: flex; gap: 3px; min-height: 0; }
+/* Each key spans two of ten tracks and starts one track after the previous
+   key, so the rows interlock and still read left to right. */
+#keys {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 5px 0;
+  min-height: 0;
+}
 
 .key {
-  flex: 1;
+  margin: 0 2px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -90,7 +100,7 @@ button {
 }
 
 #buttons button { width: 54px; height: 32px; font-size: 12px; }
-#soft[aria-pressed="true"] { background: #3a4670; border-color: #fff; }
+#buttons button[aria-pressed="true"] { background: #3a4670; border-color: #fff; }
 
 #over {
   position: absolute;

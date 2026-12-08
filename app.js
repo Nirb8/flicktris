@@ -7,6 +7,7 @@
   const LONG_PRESS_MS = 400;  // reaches column 10 with a vertical I
   const SHOWN_ROWS = 22;      // 20 visible plus 2 spawn rows
   const PREVIEWS = 5;
+  const LABEL_PX = 18;        // room under the board for column numbers
 
   const COLORS = {
     I: '#31c7ef', O: '#f7d308', T: '#ad4d9c', S: '#42b642',
@@ -21,11 +22,14 @@
   const hintEl = document.getElementById('hint');
   const overEl = document.getElementById('over');
   const softBtn = document.getElementById('soft');
+  const numbersBtn = document.getElementById('numbers');
 
   let board, nextFromBag, queue, piece, lines, pieces, startTime, over;
   let soft = false;   // soft-drop mode: pieces stay live until tapped again
   let live = false;   // current piece has been soft dropped
   let press = null;   // active pointer on a key
+  let numbers = true; // column numbers under the board
+  try { numbers = localStorage.getItem('flicktris.numbers') !== 'off'; } catch (e) { /* storage blocked */ }
 
   function reset() {
     board = E.emptyBoard();
@@ -162,6 +166,8 @@
     const el = document.createElement('div');
     el.className = 'key';
     el.textContent = i + 1;
+    el.style.gridColumn = `${i + 1} / span 2`;
+    el.style.gridRow = (i % 2) + 1;
     el.addEventListener('pointerdown', e => onDown(e, el, i));
     el.addEventListener('pointermove', onMove);
     el.addEventListener('pointerup', onUp);
@@ -181,6 +187,14 @@
     draw();
   });
 
+  numbersBtn.setAttribute('aria-pressed', numbers);
+  numbersBtn.addEventListener('click', () => {
+    numbers = !numbers;
+    numbersBtn.setAttribute('aria-pressed', numbers);
+    try { localStorage.setItem('flicktris.numbers', numbers ? 'on' : 'off'); } catch (e) { /* storage blocked */ }
+    draw();
+  });
+
   // ---- drawing ----
 
   let view;
@@ -194,13 +208,13 @@
     canvas.style.height = box.height + 'px';
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     // Leave at least 64px on each side of the board for stats and previews.
-    const cell = Math.floor(Math.min((box.height - 8) / SHOWN_ROWS, (box.width - 128) / E.W));
+    const cell = Math.floor(Math.min((box.height - 8 - LABEL_PX) / SHOWN_ROWS, (box.width - 128) / E.W));
     view = {
       w: box.width,
       h: box.height,
       cell,
       x: Math.floor((box.width - cell * E.W) / 2),
-      y: Math.floor((box.height - cell * SHOWN_ROWS) / 2),
+      y: Math.floor((box.height - cell * SHOWN_ROWS - LABEL_PX) / 2),
     };
     draw();
   }
@@ -268,6 +282,18 @@
     const target = planned();
     if (piece) drawPiece(piece, 'solid');
     if (target) drawPiece(target, 'ghost');
+
+    // Column numbers match the keys; "9+" is key 9 held (vertical I).
+    if (numbers) {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      for (let col = 0; col < E.W; col++) {
+        const active = press && Math.min(col, KEYS - 1) === press.column && col < KEYS;
+        ctx.font = (active ? '700 ' : '') + '12px system-ui, sans-serif';
+        ctx.fillStyle = active ? '#fff' : '#8a93ad';
+        ctx.fillText(col < KEYS ? String(col + 1) : '9+', x + (col + 0.5) * cell, y + SHOWN_ROWS * cell + 4);
+      }
+    }
 
     // Next queue, right of the board.
     const right = x + E.W * cell;
