@@ -61,6 +61,12 @@ button {
 #menu button { position: static; height: 38px; }
 #menu label { display: flex; align-items: center; gap: 8px; }
 #menu input[type="checkbox"] { width: 20px; height: 20px; accent-color: #6d8cff; }
+#menu fieldset { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px 10px; border: 1px solid #333b55; border-radius: 8px; }
+#menu legend { padding: 0 4px; font-size: 12px; color: #8a93ad; }
+#menu small { font-size: 11px; color: #8a93ad; }
+#menu .test { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#menu .test button { height: 32px; padding: 0 10px; font-size: 13px; }
+#menu input[switch] { width: auto; height: auto; }
 
 #menu input[type="number"] {
   width: 64px;

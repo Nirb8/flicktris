@@ -19,8 +19,10 @@
   const LOCK_DELAY_MS = 500;          // gravity locks a piece after it rests this long
   const BOUNCE_MS = 260;
   const BOUNCE_ROWS = 2;              // the board dips this far at 100% intensity
+  const BUZZ_GAP_MS = 35;             // light moves are not allowed to buzz faster than this
   const DEFAULTS = {
     gravity: true, speed: 1,          // speed is in blocks per second
+    hapticPlace: false, hapticMove: false, hapticClear: false,
     bounce: false, bounceAmount: 50,
   };
   const UNDO_COOLDOWN_MS = 15000;
@@ -84,6 +86,8 @@
         settings[key] = key === 'speed' ? Math.min(20, Math.max(0.1, v)) : Math.min(100, Math.max(0, Math.round(v)));
       }
       try { localStorage.setItem('flicktris.settings', JSON.stringify(settings)); } catch (e) { /* storage blocked */ }
+      // Ticking a haptic box plays a sample, so it can be felt straight away.
+      if (f.checked && key.startsWith('haptic')) buzz(key.slice(6), 2);
     });
     f.addEventListener('change', showSettings);   // tidy up what was typed
   }
@@ -97,6 +101,50 @@
 
   menuBtn.addEventListener('click', () => toggleMenu(!menuOpen));
   document.addEventListener('keydown', e => { if (e.key === 'Escape') toggleMenu(false); });
+
+  // ---- haptics ----
+
+  // Android has navigator.vibrate. iOS doesn't, but since iOS 18 toggling a
+  // switch checkbox ticks the Taptic Engine, so there we click a hidden
+  // switch's label. iOS only allows that inside a touch handler (and newer
+  // versions may not allow it from code at all), so every buzz is started
+  // from one; the menu has a real switch and a button to tell which works.
+  const canVibrate = typeof navigator.vibrate === 'function';
+  const tickEl = document.createElement('label');
+  tickEl.setAttribute('aria-hidden', 'true');
+  // On screen but invisible: some iOS versions skip the tick for elements
+  // that are display:none or far off screen.
+  tickEl.style.cssText = 'position:fixed;left:0;bottom:0;width:1px;height:1px;overflow:hidden;opacity:0.01;pointer-events:none';
+  tickEl.innerHTML = '<input type="checkbox" switch tabindex="-1">';
+  document.body.appendChild(tickEl);
+  const tick = () => tickEl.click();
+  const VIBRATE = { Move: () => 10, Place: () => 25, Clear: n => [30 + 15 * n, 50, 30 + 15 * n] };
+  const TICKS = { Move: () => 1, Place: () => 1, Clear: n => 1 + n };   // iOS: one tick per pulse
+  const TICK_GAP_MS = 60;
+  let lastBuzz = 0;
+  let busyUntil = 0;   // a clear is still playing; moves must not cut it off
+  let tickTimers = [];
+
+  // kind: 'Place', 'Move' (light) or 'Clear' (heavy, scaled by lines).
+  function buzz(kind, n = 1) {
+    if (!settings['haptic' + kind]) return;
+    const now = performance.now();
+    if (kind === 'Move' && (now - lastBuzz < BUZZ_GAP_MS || now < busyUntil)) return;
+    lastBuzz = now;
+    if (canVibrate) {
+      navigator.vibrate(VIBRATE[kind](n));
+      if (kind === 'Clear') busyUntil = now + 150 + 30 * n;
+      return;
+    }
+    tickTimers.forEach(clearTimeout);
+    tick();   // the first tick right away, while still inside the touch handler
+    const ticks = TICKS[kind](n);
+    tickTimers = [];
+    for (let i = 1; i < ticks; i++) tickTimers.push(setTimeout(tick, i * TICK_GAP_MS));
+    if (kind === 'Clear') busyUntil = now + ticks * TICK_GAP_MS;
+  }
+
+  document.getElementById('hapticCode').addEventListener('click', () => canVibrate ? navigator.vibrate(25) : tick());
 
   // ---- game ----
 
@@ -256,6 +304,8 @@
     lines += result.cleared;
     pieces++;
     if (kind || result.cleared) celebrate(target, kind, result);
+    if (result.cleared && settings.hapticClear) buzz('Clear', result.cleared);
+    else buzz('Place');
     if (settings.bounce && settings.bounceAmount > 0) {
       bounceT0 = performance.now();
       animate();
@@ -343,6 +393,7 @@
       if (!turned) return;
       piece = turned;
       spin = { x: turned.x, y: turned.y, rot: turned.rot, kick: turned.kick, turn };
+      buzz('Move');
       // Don't let tracking pull a kicked piece back out of its slot
       // until the finger moves again.
       if (cursor && cursor.unity) cursor.frozen = { x: cursor.x, y: cursor.y };
@@ -399,7 +450,9 @@
   // Outside unity mode the physical piece tracks the finger sideways only.
   function follow() {
     if (!cursor || cursor.unity || over || !inPlay(cursor.x, cursor.y)) return;
+    const before = piece.x;
     piece = E.shiftTo(board, piece, snapped().column);
+    if (piece.x !== before) buzz('Move');
   }
 
   function step() {
@@ -407,6 +460,7 @@
     const { path } = tracking();
     if (!path.length) return;
     piece = path[0];
+    buzz('Move');
     draw();
   }
 
