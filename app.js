@@ -20,7 +20,7 @@
   const BOUNCE_MS = 260;
   const BOUNCE_ROWS = 2;              // the board dips this far at 100% intensity
   const DEFAULTS = {
-    gravity: false, speed: 1,         // speed is in blocks per second
+    gravity: true, speed: 1,          // speed is in blocks per second
     bounce: false, bounceAmount: 50,
   };
   const UNDO_COOLDOWN_MS = 15000;

@@ -32,7 +32,7 @@ The real piece and its usual ghost (a colored outline) are always visible.
 The ☰ button at the top right opens the menu. Settings are saved in the browser.
 
 - **Restart**
-- **Gravity** and **Speed** (blocks per second, default 1): the piece falls and locks after resting half a second. The game pauses while the menu is open.
+- **Gravity** (on by default) and **Speed** (blocks per second, default 1): the piece falls and locks after resting half a second. The game pauses while the menu is open.
 - **Board bounce** and **Intensity** (0 to 100): the board dips and returns when a piece is placed, up to two blocks at 100.
 
 ## Clears
@@ -43,7 +43,7 @@ Clears also set off explosions from the cleared rows, in the colors of the block
 
 ## Rules
 
-SRS rotation and wall kicks (SRS+ kicks for 180°), 7-bag randomizer, hold, five previews, no gravity.
+SRS rotation and wall kicks (SRS+ kicks for 180°), 7-bag randomizer, hold, five previews, gravity (can be turned off in the menu).
 
 ## Credits
 
