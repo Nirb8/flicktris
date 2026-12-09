@@ -6,7 +6,7 @@ Experiments in touch controls for modern Tetris.
 
 ## Current prototype: swipe pad and ghost cursor
 
-**Left pad** (left thumb):
+**Right pad** (right thumb):
 
 | Swipe | Result |
 | --- | --- |
@@ -16,7 +16,7 @@ Experiments in touch controls for modern Tetris.
 
 The real piece and its usual ghost (a colored outline) are always visible.
 
-**Board** (right thumb):
+**Board** (left thumb):
 
 - **Press and drag:** a floating piece follows your finger, the real piece follows it sideways, and a white-outlined ghost shows where it will land. Release to hard drop. A tap drops right away.
 - **Hold:** flick up on the board, a quick upward swipe.

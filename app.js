@@ -1,4 +1,4 @@
-// v2: a swipe pad on the left rotates; touching the board places or holds.
+// v2: a swipe pad on the right rotates; touching the board places or holds.
 (function () {
   'use strict';
   const E = window.Engine;
@@ -113,7 +113,7 @@
   // ---- cursor ----
 
   function inPlay(x, y) {
-    return x >= view.pad && y >= HUD_PX && x <= view.w && y <= view.h;
+    return x >= 0 && y >= HUD_PX && x < view.w - view.pad && y <= view.h;
   }
 
   // Top-left pixel of the floating piece's occupied cells, and their extent.
@@ -236,7 +236,7 @@
     if (over) return;
     const [x, y] = point(e);
     if (y < HUD_PX) return;
-    if (x < view.pad) {
+    if (x >= view.w - view.pad) {
       if (swipe) return;
       swipe = { id: e.pointerId, x, y, done: false, at: performance.now() };
     } else {
@@ -309,7 +309,7 @@
       h: box.height,
       pad,
       cell,
-      x: pad + Math.floor((playW - cell * E.W) / 2),
+      x: Math.floor((playW - cell * E.W) / 2),
       y: HUD_PX + Math.floor((playH - cell * rows) / 2),
     };
     draw();
@@ -360,24 +360,25 @@
   }
 
   function drawPad() {
-    const { pad, h } = view;
+    const { w, pad, h } = view;
+    const centre = w - pad / 2;
     ctx.fillStyle = swipe ? '#1b2133' : '#131724';
-    ctx.fillRect(0, HUD_PX, pad - 2, h - HUD_PX);
+    ctx.fillRect(w - pad + 2, HUD_PX, pad - 2, h - HUD_PX);
     const mid = HUD_PX + (h - HUD_PX) * 0.65;
     const lit = flash && performance.now() < flash.until ? flash.name : null;
     const label = (name, str, x, y) =>
       text(str, x, y, lit === name ? '#fff' : '#5f6884', (lit === name ? '700 ' : '') + '13px system-ui, sans-serif');
-    label('ccw', '← ccw', pad / 2, mid - 12);
-    label('cw', 'cw →', pad / 2, mid + 12);
-    label('flip', '↓ 180', pad / 2, mid + 60);
+    label('ccw', '← ccw', centre, mid - 12);
+    label('cw', 'cw →', centre, mid + 12);
+    label('flip', '↓ 180', centre, mid + 60);
     if (cursor) {
       const on = cursor.unity;
-      text(on ? 'UNITY ON' : 'tap: unity', pad / 2, mid + 110, on ? '#fff' : '#8a93ad',
+      text(on ? 'UNITY ON' : 'tap: unity', centre, mid + 110, on ? '#fff' : '#8a93ad',
         (on ? '700 ' : '') + '13px system-ui, sans-serif');
     }
     [['LINES', lines], ['PIECES', pieces]].forEach(([name, value], i) => {
-      text(name, pad / 2, HUD_PX + 24 + i * 46);
-      text(String(value), pad / 2, HUD_PX + 42 + i * 46, '#e8ebf5', '600 18px system-ui, sans-serif');
+      text(name, centre, HUD_PX + 24 + i * 46);
+      text(String(value), centre, HUD_PX + 42 + i * 46, '#e8ebf5', '600 18px system-ui, sans-serif');
     });
   }
 
