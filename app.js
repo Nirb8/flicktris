@@ -19,10 +19,8 @@
   const LOCK_DELAY_MS = 500;          // gravity locks a piece after it rests this long
   const BOUNCE_MS = 260;
   const BOUNCE_ROWS = 2;              // the board dips this far at 100% intensity
-  const BUZZ_GAP_MS = 35;             // light moves are not allowed to buzz faster than this
   const DEFAULTS = {
-    gravity: false, speed: 0.5,       // speed is in blocks per second
-    hapticPlace: false, hapticMove: false, hapticClear: false,
+    gravity: false, speed: 1,         // speed is in blocks per second
     bounce: false, bounceAmount: 50,
   };
   const UNDO_COOLDOWN_MS = 15000;
@@ -86,8 +84,6 @@
         settings[key] = key === 'speed' ? Math.min(20, Math.max(0.1, v)) : Math.min(100, Math.max(0, Math.round(v)));
       }
       try { localStorage.setItem('flicktris.settings', JSON.stringify(settings)); } catch (e) { /* storage blocked */ }
-      // Ticking a haptic box plays a sample, so it can be felt straight away.
-      if (f.checked && key.startsWith('haptic')) buzz(key.slice(6), 2);
     });
     f.addEventListener('change', showSettings);   // tidy up what was typed
   }
@@ -101,41 +97,6 @@
 
   menuBtn.addEventListener('click', () => toggleMenu(!menuOpen));
   document.addEventListener('keydown', e => { if (e.key === 'Escape') toggleMenu(false); });
-
-  // ---- haptics ----
-
-  // Haptics go through bzzz (vendor/bzzz.js): navigator.vibrate on Android,
-  // and on iOS 18+ a hidden switch checkbox whose toggle ticks the Taptic
-  // Engine. iOS gives one tick per pulse, so strength there is the count.
-  const haptics = window.bzzz ? window.bzzz.createHaptics({ output: 'haptics' }) : null;
-  const pulse = (duration, intensity) => ({ type: 'pulse', duration, intensity });
-  const gap = duration => ({ type: 'gap', duration });
-  const PATTERNS = {
-    Move: () => [pulse(10, 0.5)],
-    Place: () => [pulse(25, 1)],
-    // One more pulse per line cleared, each a little stronger.
-    Clear: n => {
-      const out = [];
-      for (let i = 0; i <= n; i++) {
-        if (i) out.push(gap(30));
-        out.push(pulse(30 + 10 * i, Math.min(1, 0.6 + 0.1 * i)));
-      }
-      return out;
-    },
-  };
-  let lastBuzz = 0;
-  let busyUntil = 0;   // a clear pattern is still playing; moves must not cut it off
-
-  // kind: 'Place', 'Move' (light) or 'Clear' (heavy, scaled by lines).
-  function buzz(kind, n = 1) {
-    if (!haptics || !settings['haptic' + kind]) return;
-    const now = performance.now();
-    if (kind === 'Move' && (now - lastBuzz < BUZZ_GAP_MS || now < busyUntil)) return;
-    lastBuzz = now;
-    const pattern = PATTERNS[kind](n);
-    if (kind === 'Clear') busyUntil = now + pattern.reduce((t, b) => t + b.duration, 0) + 30 * pattern.length;
-    haptics.play(pattern);
-  }
 
   // ---- game ----
 
@@ -295,8 +256,6 @@
     lines += result.cleared;
     pieces++;
     if (kind || result.cleared) celebrate(target, kind, result);
-    if (result.cleared && settings.hapticClear) buzz('Clear', result.cleared);
-    else buzz('Place');
     if (settings.bounce && settings.bounceAmount > 0) {
       bounceT0 = performance.now();
       animate();
@@ -384,7 +343,6 @@
       if (!turned) return;
       piece = turned;
       spin = { x: turned.x, y: turned.y, rot: turned.rot, kick: turned.kick, turn };
-      buzz('Move');
       // Don't let tracking pull a kicked piece back out of its slot
       // until the finger moves again.
       if (cursor && cursor.unity) cursor.frozen = { x: cursor.x, y: cursor.y };
@@ -441,9 +399,7 @@
   // Outside unity mode the physical piece tracks the finger sideways only.
   function follow() {
     if (!cursor || cursor.unity || over || !inPlay(cursor.x, cursor.y)) return;
-    const before = piece.x;
     piece = E.shiftTo(board, piece, snapped().column);
-    if (piece.x !== before) buzz('Move');
   }
 
   function step() {
@@ -451,7 +407,6 @@
     const { path } = tracking();
     if (!path.length) return;
     piece = path[0];
-    buzz('Move');
     draw();
   }
 

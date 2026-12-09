@@ -32,8 +32,7 @@ The real piece and its usual ghost (a colored outline) are always visible.
 The ☰ button at the top right opens the menu. Settings are saved in the browser.
 
 - **Restart**
-- **Gravity** and **Speed** (blocks per second, default 0.5): the piece falls and locks after resting half a second. The game pauses while the menu is open.
-- **Haptics**, one checkbox each for a piece placed, a piece moved (light) and lines cleared (heavy). They play through [bzzz](https://github.com/pavlito/bzzz): vibration on Android, and on iOS 18+ Safari's switch-toggle tick (one tick per pulse, so a bigger clear is more ticks). Ticking a box plays a sample.
+- **Gravity** and **Speed** (blocks per second, default 1): the piece falls and locks after resting half a second. The game pauses while the menu is open.
 - **Board bounce** and **Intensity** (0 to 100): the board dips and returns when a piece is placed, up to two blocks at 100.
 
 ## Clears
@@ -49,8 +48,6 @@ SRS rotation and wall kicks (SRS+ kicks for 180°), 7-bag randomizer, hold, five
 ## Credits
 
 The explosion animations are the default "Particles" preset of [vscode-power-mode](https://github.com/hoovercj/vscode-power-mode) by Cody Hoover (MIT, see `assets/LICENSE-vscode-power-mode.txt`), whose GIFs are credited there to @darkvertex. `assets/explosions.png` is those ten GIFs, scaled down and packed into one image.
-
-Haptics use [bzzz](https://github.com/pavlito/bzzz) by Pavle Lucic (MIT, see `vendor/LICENSE-bzzz.txt`), vendored unmodified as `vendor/bzzz.js`.
 
 ## Earlier prototypes
 

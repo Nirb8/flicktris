@@ -18,13 +18,6 @@
       <label class="number">Speed
         <input type="number" data-key="speed" min="0.1" max="20" step="0.1" inputmode="decimal"> blocks/s
       </label>
-      <fieldset>
-        <legend>Haptics</legend>
-        <label><input type="checkbox" data-key="hapticPlace"> Piece placed</label>
-        <label><input type="checkbox" data-key="hapticMove"> Piece moved (light)</label>
-        <label><input type="checkbox" data-key="hapticClear"> Lines cleared (heavy)</label>
-        <small>Needs a browser that supports vibration.</small>
-      </fieldset>
       <label><input type="checkbox" data-key="bounce"> Board bounce</label>
       <label class="number">Intensity
         <input type="number" data-key="bounceAmount" min="0" max="100" step="1" inputmode="numeric"> / 100
@@ -33,7 +26,6 @@
     <button id="undo" type="button">Undo</button>
     <button id="over" type="button" hidden>Game over<br><small>tap to restart</small></button>
   </main>
-  <script src="vendor/bzzz.js"></script>
   <script src="engine.js"></script>
   <script src="app.js"></script>
 </body>
