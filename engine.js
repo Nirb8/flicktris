@@ -84,8 +84,8 @@
     if (p.type === 'O') kicks = [[0, 0]];
     else if (turn === 2) kicks = KICKS_180[key];
     else kicks = (p.type === 'I' ? KICKS_I : KICKS_JLSTZ)[key];
-    for (const [kx, ky] of kicks) {
-      const q = { type: p.type, rot, x: p.x + kx, y: p.y - ky };
+    for (let i = 0; i < kicks.length; i++) {
+      const q = { type: p.type, rot, x: p.x + kicks[i][0], y: p.y - kicks[i][1], kick: i };
       if (!collides(board, q)) return q;
     }
     return null;
@@ -155,15 +155,15 @@
       board[p.y + cy][p.x + cx] = p.type;
       if (p.y + cy >= HIDDEN) aboveField = false;
     }
-    let cleared = 0;
+    const rows = [];   // the cleared rows: their y before clearing, and their cells
     for (let y = H - 1; y >= 0; y--) {
       if (board[y].every(c => c !== null)) {
+        rows.unshift({ y, cells: board[y].slice() });
         board.splice(y, 1);
-        cleared++;
       }
     }
-    for (let i = 0; i < cleared; i++) board.unshift(Array(W).fill(null));
-    return { cleared, lockOut: aboveField };
+    for (let i = 0; i < rows.length; i++) board.unshift(Array(W).fill(null));
+    return { cleared: rows.length, rows, lockOut: aboveField };
   }
 
   // 7-bag: every run of seven dealt from a bag contains each piece once.

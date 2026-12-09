@@ -27,9 +27,19 @@ The real piece and its usual ghost (a colored outline) are always visible.
 
 **Unity mode:** the real piece moves toward the floating piece in both directions, one left, right or down step at a time, for tucks and spins. After a spin the piece stays put until your first finger moves again. Release to drop.
 
+## Clears
+
+A line clear or a spin pops up its name across the top of the board, rising and fading: single, double, triple, quad, T-spin (and mini), a spin by another piece that rotated in and is stuck there, and perfect clear. A spin only counts if the piece rotated last and has not moved since, so a spin needs unity mode.
+
+Clears also set off explosions from the cleared rows, in the colors of the blocks: 3, 6, 10 or 16 for one to four lines, doubled for a T-spin.
+
 ## Rules
 
 SRS rotation and wall kicks (SRS+ kicks for 180°), 7-bag randomizer, hold, five previews, no gravity.
+
+## Credits
+
+The explosion animations are the default "Particles" preset of [vscode-power-mode](https://github.com/hoovercj/vscode-power-mode) by Cody Hoover (MIT, see `assets/LICENSE-vscode-power-mode.txt`), whose GIFs are credited there to @darkvertex. `assets/explosions.png` is those ten GIFs, scaled down and packed into one image.
 
 ## Earlier prototypes
 

@@ -11,6 +11,11 @@
   const MARGIN_ROWS = 1.6;   // touchable space under the board
   const SIDE_PX = 46;        // least width kept each side for hold and next
   const PREVIEWS = 5;
+  const CLEAR_NAMES = ['', 'SINGLE', 'DOUBLE', 'TRIPLE', 'QUAD'];
+  const BURSTS = [0, 3, 6, 10, 16];   // explosions by lines cleared; doubled for T-spins
+  const BURST_MS = 400;               // each explosion is ten frames of 40 ms
+  const BURST_SPREAD_MS = 180;        // explosions start at random moments within this
+  const TEXT_MS = 1000;
   const UNDO_COOLDOWN_MS = 15000;
   const UNDO_DEPTH = 10;
 
@@ -28,6 +33,9 @@
   let cursor = null;    // finger on the board
   let swipe = null;     // second finger, making gestures
   let flash = null;     // last gesture, shown briefly
+  let spin = null;      // the last rotation, while nothing has moved the piece since
+  let effects = [];     // clear text and explosions, animated on top of the board
+  let animating = false;
   let undoStack = [];   // a snapshot from before each placement
   let undoReadyAt = 0;
   let undoTimer = null;
@@ -49,6 +57,7 @@
     overEl.hidden = true;
     undoStack = [];
     undoReadyAt = 0;
+    effects = [];
     updateUndo();
     nextPiece();
   }
@@ -78,6 +87,7 @@
     lines = s.lines;
     pieces = s.pieces;
     nextFromBag.load(s.bag);
+    spin = null;
     over = false;
     overEl.hidden = true;
     piece = E.spawn(s.type);
@@ -104,6 +114,7 @@
   }
 
   function enter(type) {
+    spin = null;
     piece = E.spawn(type);
     if (E.collides(board, piece)) gameOver();
   }
@@ -115,11 +126,74 @@
     draw();
   }
 
+  // 'T' or 'T-MINI' for a T-spin, the piece letter for another piece that
+  // rotated in and is stuck there, or null. Judged before the piece locks.
+  function classifySpin(target) {
+    if (!spin || target.type === 'O' || spin.rot !== target.rot ||
+        spin.x !== target.x || spin.y !== target.y) return null;
+    if (target.type === 'T') {
+      const solid = (x, y) => x < 0 || x >= E.W || y >= E.H || board[y][x] !== null;
+      // Corners in the order top-left, top-right, bottom-left, bottom-right.
+      const corner = [[0, 0], [2, 0], [0, 2], [2, 2]].map(([cx, cy]) => solid(target.x + cx, target.y + cy));
+      if (corner.filter(Boolean).length < 3) return null;
+      const front = [[0, 1], [1, 3], [2, 3], [0, 2]][target.rot];   // the corners the T points at
+      const full = front.every(i => corner[i]) || (spin.turn !== 2 && spin.kick === 4);
+      return full ? 'T' : 'T-MINI';
+    }
+    const stuck = [[-1, 0], [1, 0], [0, -1]].every(([dx, dy]) =>
+      E.collides(board, { ...target, x: target.x + dx, y: target.y + dy }));
+    return stuck ? target.type : null;
+  }
+
+  function celebrate(target, kind, result) {
+    const now = performance.now();
+    const label = [];
+    if (kind) label.push(kind === 'T' ? 'T-SPIN' : kind === 'T-MINI' ? 'T-SPIN MINI' : kind + '-SPIN');
+    if (result.cleared) label.push(CLEAR_NAMES[result.cleared]);
+    const perfect = board.every(row => row.every(c => c === null));
+    if (perfect) label.push('PERFECT CLEAR');
+    if (label.length) {
+      const color = perfect ? '#f7d308' : kind ? COLORS[target.type] : '#e8ebf5';
+      effects.push({ kind: 'text', lines: label, color, t0: now });
+    }
+    // Explosions burst out of the cleared rows in the colors of their blocks.
+    const count = BURSTS[result.cleared] * (kind === 'T' || kind === 'T-MINI' ? 2 : 1);
+    for (let i = 0; i < count; i++) {
+      const row = result.rows[Math.floor(Math.random() * result.rows.length)];
+      const col = Math.floor(Math.random() * E.W);
+      effects.push({
+        kind: 'burst',
+        sheet: Math.floor(Math.random() * 10),
+        col: col + 0.5,
+        row: row.y - (E.H - SHOWN_ROWS) + 0.5,
+        color: COLORS[row.cells[col]],
+        scale: 6 + Math.random() * 2,
+        t0: now + Math.random() * BURST_SPREAD_MS,
+      });
+    }
+    if (effects.length) animate();
+  }
+
+  function animate() {
+    if (animating) return;
+    animating = true;
+    const tick = () => {
+      const now = performance.now();
+      effects = effects.filter(f => now < f.t0 + (f.kind === 'text' ? TEXT_MS : BURST_MS));
+      draw();
+      if (effects.length) requestAnimationFrame(tick);
+      else animating = false;
+    };
+    requestAnimationFrame(tick);
+  }
+
   function lockPiece(target) {
     snapshot(target.type);
+    const kind = classifySpin(target);
     const result = E.lock(board, target);
     lines += result.cleared;
     pieces++;
+    if (kind || result.cleared) celebrate(target, kind, result);
     if (result.lockOut) {
       piece = null;
       gameOver();
@@ -145,6 +219,7 @@
 
   // Back to the top, keeping the rotation.
   function respawn() {
+    spin = null;
     const fresh = E.spawn(piece.type);
     piece = E.rotate(board, fresh, piece.rot) || fresh;
   }
@@ -155,9 +230,11 @@
       if (!hold()) return;
       if (cursor) cursor.frozen = null;
     } else {
-      const turned = E.rotate(board, piece, { cw: 1, ccw: 3, flip: 2 }[name]);
+      const turn = { cw: 1, ccw: 3, flip: 2 }[name];
+      const turned = E.rotate(board, piece, turn);
       if (!turned) return;
       piece = turned;
+      spin = { x: turned.x, y: turned.y, rot: turned.rot, kick: turned.kick, turn };
       // Don't let tracking pull a kicked piece back out of its slot
       // until the finger moves again.
       if (cursor && cursor.unity) cursor.frozen = { x: cursor.x, y: cursor.y };
@@ -455,7 +532,64 @@
     drawSides();
     drawBoard();
     drawHint();
-    if (!piece) return;
+    if (piece) drawPieces();
+    drawEffects();
+  }
+
+  const atlas = new Image();
+  atlas.addEventListener('load', draw);
+  atlas.src = 'assets/explosions.png';
+  const FRAME = 150;   // pixels per frame in the atlas: ten frames across, ten animations down
+  const tint = document.createElement('canvas');
+  tint.width = tint.height = FRAME;
+  const tintCtx = tint.getContext('2d');
+
+  function drawEffects() {
+    const now = performance.now();
+    const { cell, x, y } = view;
+    for (const f of effects) {
+      const age = now - f.t0;
+      if (age < 0) continue;
+      if (f.kind === 'burst') {
+        if (!atlas.complete || !atlas.naturalWidth) continue;
+        const frame = Math.min(9, Math.floor(age / (BURST_MS / 10)));
+        // The animation is a shape, so fill it with the block color.
+        tintCtx.globalCompositeOperation = 'source-over';
+        tintCtx.clearRect(0, 0, FRAME, FRAME);
+        tintCtx.drawImage(atlas, frame * FRAME, f.sheet * FRAME, FRAME, FRAME, 0, 0, FRAME, FRAME);
+        tintCtx.globalCompositeOperation = 'source-in';
+        tintCtx.fillStyle = f.color;
+        tintCtx.fillRect(0, 0, FRAME, FRAME);
+        const size = cell * f.scale;
+        ctx.drawImage(tint, x + f.col * cell - size / 2, y + f.row * cell - size / 2, size, size);
+      } else {
+        // Across the top of the board, rising and fading.
+        const t = age / TEXT_MS;
+        const lift = (1 - (1 - t) * (1 - t)) * cell * 2.5;
+        ctx.globalAlpha = t < 0.2 ? 1 : 1 - (t - 0.2) / 0.8;
+        const width = cell * E.W * 0.92;
+        let size = Math.min(34, cell * 1.3);
+        ctx.font = `800 ${size}px system-ui, sans-serif`;
+        const widest = Math.max(...f.lines.map(l => ctx.measureText(l).width));
+        size = Math.min(size, size * width / widest);
+        ctx.font = `800 ${size}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        f.lines.forEach((line, i) => {
+          const ty = y + 4.5 * cell - lift + i * size * 1.15;
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = '#0d0f17';
+          ctx.strokeText(line, x + (E.W * cell) / 2, ty);
+          ctx.fillStyle = f.color;
+          ctx.fillText(line, x + (E.W * cell) / 2, ty);
+        });
+        ctx.globalAlpha = 1;
+      }
+    }
+  }
+
+  function drawPieces() {
+    const { cell } = view;
 
     // Standard ghost: where the physical piece would land from where it is.
     const shadow = E.drop(board, piece);
@@ -508,6 +642,7 @@
     planned,
     reset,
     undo,
+    get effects() { return effects; },
     bag: () => nextFromBag.save(),
     cool: () => { undoReadyAt = 0; updateUndo(); },   // skips the wait, for tests
   };
