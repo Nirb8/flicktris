@@ -86,6 +86,8 @@
         settings[key] = key === 'speed' ? Math.min(20, Math.max(0.1, v)) : Math.min(100, Math.max(0, Math.round(v)));
       }
       try { localStorage.setItem('flicktris.settings', JSON.stringify(settings)); } catch (e) { /* storage blocked */ }
+      // Ticking a haptic box plays a sample, so it can be felt straight away.
+      if (f.checked && key.startsWith('haptic')) buzz(key.slice(6), 2);
     });
     f.addEventListener('change', showSettings);   // tidy up what was typed
   }
@@ -102,29 +104,37 @@
 
   // ---- haptics ----
 
-  // iOS has no vibrate API, but Safari gives a haptic tick when a switch
-  // checkbox is toggled, so on iOS we click a hidden one.
-  const tickEl = document.createElement('label');
-  tickEl.style.cssText = 'position:fixed;left:-100px;top:0;opacity:0;pointer-events:none';
-  tickEl.innerHTML = '<input type="checkbox" switch tabindex="-1">';
-  document.body.appendChild(tickEl);
+  // Haptics go through bzzz (vendor/bzzz.js): navigator.vibrate on Android,
+  // and on iOS 18+ a hidden switch checkbox whose toggle ticks the Taptic
+  // Engine. iOS gives one tick per pulse, so strength there is the count.
+  const haptics = window.bzzz ? window.bzzz.createHaptics({ output: 'haptics' }) : null;
+  const pulse = (duration, intensity) => ({ type: 'pulse', duration, intensity });
+  const gap = duration => ({ type: 'gap', duration });
+  const PATTERNS = {
+    Move: () => [pulse(10, 0.5)],
+    Place: () => [pulse(25, 1)],
+    // One more pulse per line cleared, each a little stronger.
+    Clear: n => {
+      const out = [];
+      for (let i = 0; i <= n; i++) {
+        if (i) out.push(gap(30));
+        out.push(pulse(30 + 10 * i, Math.min(1, 0.6 + 0.1 * i)));
+      }
+      return out;
+    },
+  };
   let lastBuzz = 0;
+  let busyUntil = 0;   // a clear pattern is still playing; moves must not cut it off
 
   // kind: 'Place', 'Move' (light) or 'Clear' (heavy, scaled by lines).
   function buzz(kind, n = 1) {
-    if (!settings['haptic' + kind]) return;
+    if (!haptics || !settings['haptic' + kind]) return;
     const now = performance.now();
-    if (kind === 'Move' && now - lastBuzz < BUZZ_GAP_MS) return;
+    if (kind === 'Move' && (now - lastBuzz < BUZZ_GAP_MS || now < busyUntil)) return;
     lastBuzz = now;
-    if (navigator.vibrate) {
-      navigator.vibrate(kind === 'Clear' ? [30 + 15 * n, 50, 30 + 15 * n] : kind === 'Place' ? 25 : 10);
-      return;
-    }
-    const ticks = kind === 'Clear' ? 1 + n : 1;
-    for (let i = 0; i < ticks; i++) {
-      if (i) setTimeout(() => tickEl.click(), i * 70);
-      else tickEl.click();
-    }
+    const pattern = PATTERNS[kind](n);
+    if (kind === 'Clear') busyUntil = now + pattern.reduce((t, b) => t + b.duration, 0) + 30 * pattern.length;
+    haptics.play(pattern);
   }
 
   // ---- game ----
