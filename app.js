@@ -16,6 +16,15 @@
   const BURST_MS = 400;               // each explosion is ten frames of 40 ms
   const BURST_SPREAD_MS = 180;        // explosions start at random moments within this
   const TEXT_MS = 1000;
+  const LOCK_DELAY_MS = 500;          // gravity locks a piece after it rests this long
+  const BOUNCE_MS = 260;
+  const BOUNCE_ROWS = 2;              // the board dips this far at 100% intensity
+  const BUZZ_GAP_MS = 35;             // light moves are not allowed to buzz faster than this
+  const DEFAULTS = {
+    gravity: false, speed: 0.5,       // speed is in blocks per second
+    hapticPlace: false, hapticMove: false, hapticClear: false,
+    bounce: false, bounceAmount: 50,
+  };
   const UNDO_COOLDOWN_MS = 15000;
   const UNDO_DEPTH = 10;
 
@@ -28,11 +37,15 @@
   const ctx = canvas.getContext('2d');
   const overEl = document.getElementById('over');
   const undoBtn = document.getElementById('undo');
+  const menuEl = document.getElementById('menu');
+  const menuBtn = document.getElementById('menuBtn');
 
   let board, nextFromBag, queue, piece, held, canHold, lines, pieces, over;
   let cursor = null;    // finger on the board
   let swipe = null;     // second finger, making gestures
   let flash = null;     // last gesture, shown briefly
+  let menuOpen = false;
+  let bounceT0 = null;  // when the board last dipped
   let spin = null;      // the last rotation, while nothing has moved the piece since
   let effects = [];     // clear text and explosions, animated on top of the board
   let animating = false;
@@ -40,6 +53,79 @@
   let undoReadyAt = 0;
   let undoTimer = null;
   let view;
+
+  // ---- settings ----
+
+  const settings = { ...DEFAULTS };
+  try {
+    const saved = JSON.parse(localStorage.getItem('flicktris.settings'));
+    for (const key of Object.keys(DEFAULTS)) {
+      if (saved && typeof saved[key] === typeof DEFAULTS[key]) settings[key] = saved[key];
+    }
+  } catch (e) { /* storage blocked or corrupt: use the defaults */ }
+  settings.speed = Math.min(20, Math.max(0.1, settings.speed));
+  settings.bounceAmount = Math.min(100, Math.max(0, settings.bounceAmount));
+
+  const fields = [...menuEl.querySelectorAll('[data-key]')];
+
+  function showSettings() {
+    for (const f of fields) {
+      if (f.type === 'checkbox') f.checked = settings[f.dataset.key];
+      else f.value = settings[f.dataset.key];
+    }
+  }
+
+  for (const f of fields) {
+    f.addEventListener('input', () => {
+      const key = f.dataset.key;
+      if (f.type === 'checkbox') {
+        settings[key] = f.checked;
+      } else {
+        const v = parseFloat(f.value);
+        if (!Number.isFinite(v)) return;   // half-typed; keep the old value
+        settings[key] = key === 'speed' ? Math.min(20, Math.max(0.1, v)) : Math.min(100, Math.max(0, Math.round(v)));
+      }
+      try { localStorage.setItem('flicktris.settings', JSON.stringify(settings)); } catch (e) { /* storage blocked */ }
+    });
+    f.addEventListener('change', showSettings);   // tidy up what was typed
+  }
+  showSettings();
+
+  function toggleMenu(open) {
+    menuOpen = open;
+    menuEl.hidden = !open;
+    menuBtn.setAttribute('aria-expanded', open);
+  }
+
+  menuBtn.addEventListener('click', () => toggleMenu(!menuOpen));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') toggleMenu(false); });
+
+  // ---- haptics ----
+
+  // iOS has no vibrate API, but Safari gives a haptic tick when a switch
+  // checkbox is toggled, so on iOS we click a hidden one.
+  const tickEl = document.createElement('label');
+  tickEl.style.cssText = 'position:fixed;left:-100px;top:0;opacity:0;pointer-events:none';
+  tickEl.innerHTML = '<input type="checkbox" switch tabindex="-1">';
+  document.body.appendChild(tickEl);
+  let lastBuzz = 0;
+
+  // kind: 'Place', 'Move' (light) or 'Clear' (heavy, scaled by lines).
+  function buzz(kind, n = 1) {
+    if (!settings['haptic' + kind]) return;
+    const now = performance.now();
+    if (kind === 'Move' && now - lastBuzz < BUZZ_GAP_MS) return;
+    lastBuzz = now;
+    if (navigator.vibrate) {
+      navigator.vibrate(kind === 'Clear' ? [30 + 15 * n, 50, 30 + 15 * n] : kind === 'Place' ? 25 : 10);
+      return;
+    }
+    const ticks = kind === 'Clear' ? 1 + n : 1;
+    for (let i = 0; i < ticks; i++) {
+      if (i) setTimeout(() => tickEl.click(), i * 70);
+      else tickEl.click();
+    }
+  }
 
   // ---- game ----
 
@@ -58,6 +144,7 @@
     undoStack = [];
     undoReadyAt = 0;
     effects = [];
+    bounceT0 = null;
     updateUndo();
     nextPiece();
   }
@@ -123,6 +210,10 @@
     canHold = true;
     enter(queue.shift());
     queue.push(nextFromBag());
+    if (cursor) {   // a finger still down carries over to the new piece
+      cursor.frozen = null;
+      follow();
+    }
     draw();
   }
 
@@ -181,7 +272,7 @@
       const now = performance.now();
       effects = effects.filter(f => now < f.t0 + (f.kind === 'text' ? TEXT_MS : BURST_MS));
       draw();
-      if (effects.length) requestAnimationFrame(tick);
+      if (effects.length || (bounceT0 !== null && now < bounceT0 + BOUNCE_MS)) requestAnimationFrame(tick);
       else animating = false;
     };
     requestAnimationFrame(tick);
@@ -194,6 +285,12 @@
     lines += result.cleared;
     pieces++;
     if (kind || result.cleared) celebrate(target, kind, result);
+    if (result.cleared && settings.hapticClear) buzz('Clear', result.cleared);
+    else buzz('Place');
+    if (settings.bounce && settings.bounceAmount > 0) {
+      bounceT0 = performance.now();
+      animate();
+    }
     if (result.lockOut) {
       piece = null;
       gameOver();
@@ -218,6 +315,48 @@
   }
 
   // Back to the top, keeping the rotation.
+  // Gravity: the piece falls, and locks where it lands after a short rest.
+  let lastTick = performance.now();
+  let fall = 0;
+  let restSince = null;
+  let restKey = '';
+
+  function gravityTick() {
+    const now = performance.now();
+    const dt = Math.min(now - lastTick, 100);
+    lastTick = now;
+    if (!settings.gravity || over || menuOpen || !piece) {
+      fall = 0;
+      restSince = null;
+      return;
+    }
+    fall += (dt / 1000) * settings.speed;
+    let fell = false;
+    while (fall >= 1) {
+      fall -= 1;
+      const next = { ...piece, y: piece.y + 1 };
+      if (E.collides(board, next)) { fall = 0; break; }
+      piece = next;
+      fell = true;
+    }
+    const resting = E.collides(board, { ...piece, y: piece.y + 1 });
+    const key = piece.x + ',' + piece.y + ',' + piece.rot;
+    if (!resting) {
+      restSince = null;
+      restKey = key;
+    } else if (restSince === null || key !== restKey) {
+      restSince = now;   // landed, or moved while resting: the timer starts over
+      restKey = key;
+    } else if (now - restSince >= LOCK_DELAY_MS) {
+      restSince = null;
+      lockPiece(piece);
+      return;
+    }
+    if (fell) draw();
+  }
+
+  setInterval(gravityTick, 50);
+
   function respawn() {
     spin = null;
     const fresh = E.spawn(piece.type);
@@ -235,6 +374,7 @@
       if (!turned) return;
       piece = turned;
       spin = { x: turned.x, y: turned.y, rot: turned.rot, kick: turned.kick, turn };
+      buzz('Move');
       // Don't let tracking pull a kicked piece back out of its slot
       // until the finger moves again.
       if (cursor && cursor.unity) cursor.frozen = { x: cursor.x, y: cursor.y };
@@ -291,7 +431,9 @@
   // Outside unity mode the physical piece tracks the finger sideways only.
   function follow() {
     if (!cursor || cursor.unity || over || !inPlay(cursor.x, cursor.y)) return;
+    const before = piece.x;
     piece = E.shiftTo(board, piece, snapped().column);
+    if (piece.x !== before) buzz('Move');
   }
 
   function step() {
@@ -299,6 +441,7 @@
     const { path } = tracking();
     if (!path.length) return;
     piece = path[0];
+    buzz('Move');
     draw();
   }
 
@@ -356,6 +499,7 @@
   // The first finger on the board steers; any other finger makes gestures.
   canvas.addEventListener('pointerdown', e => {
     e.preventDefault();
+    if (menuOpen) return toggleMenu(false);
     if (over) return;
     const [x, y] = point(e);
     if (!cursor) {
@@ -407,7 +551,10 @@
   for (const type of ['touchstart', 'touchmove', 'touchend']) {
     canvas.addEventListener(type, e => e.preventDefault(), { passive: false });
   }
-  document.getElementById('restart').addEventListener('click', reset);
+  document.getElementById('restart').addEventListener('click', () => {
+    toggleMenu(false);
+    reset();
+  });
   undoBtn.addEventListener('click', undo);
   overEl.addEventListener('click', reset);
 
@@ -530,10 +677,22 @@
     const { w, h, cell } = view;
     ctx.clearRect(0, 0, w, h);
     drawSides();
+    ctx.save();
+    ctx.translate(0, bounceOffset());
     drawBoard();
-    drawHint();
     if (piece) drawPieces();
     drawEffects();
+    ctx.restore();
+    drawHint();
+  }
+
+  // Down quickly, back up smoothly.
+  function bounceOffset(now = performance.now()) {
+    if (bounceT0 === null) return 0;
+    const t = (now - bounceT0) / BOUNCE_MS;
+    if (t >= 1) return 0;
+    const ease = t < 0.35 ? Math.sin((t / 0.35) * (Math.PI / 2)) : (1 + Math.cos((Math.PI * (t - 0.35)) / 0.65)) / 2;
+    return ease * (settings.bounceAmount / 100) * BOUNCE_ROWS * view.cell;
   }
 
   const atlas = new Image();
@@ -643,6 +802,8 @@
     reset,
     undo,
     get effects() { return effects; },
+    settings,
+    bounceOffset,
     bag: () => nextFromBag.save(),
     cool: () => { undoReadyAt = 0; updateUndo(); },   // skips the wait, for tests
   };

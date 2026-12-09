@@ -27,6 +27,15 @@ The real piece and its usual ghost (a colored outline) are always visible.
 
 **Unity mode:** the real piece moves toward the floating piece in both directions, one left, right or down step at a time, for tucks and spins. After a spin the piece stays put until your first finger moves again. Release to drop.
 
+## Menu
+
+The ☰ button at the top right opens the menu. Settings are saved in the browser.
+
+- **Restart**
+- **Gravity** and **Speed** (blocks per second, default 0.5): the piece falls and locks after resting half a second. The game pauses while the menu is open.
+- **Haptics**, one checkbox each for a piece placed, a piece moved (light) and lines cleared (heavy). They use the browser's vibration support; on iOS they try Safari's switch-toggle tick, which only works some of the time.
+- **Board bounce** and **Intensity** (0 to 100): the board dips and returns when a piece is placed, up to two blocks at 100.
+
 ## Clears
 
 A line clear or a spin pops up its name across the top of the board, rising and fading: single, double, triple, quad, T-spin (and mini), a spin by another piece that rotated in and is stuck there, and perfect clear. A spin only counts if the piece rotated last and has not moved since, so a spin needs unity mode.
