@@ -38,7 +38,7 @@ button {
   touch-action: manipulation;
 }
 
-#restart { top: 18px; right: 6px; width: 34px; height: 34px; font-size: 18px; }
+#restart { top: 6px; right: 6px; width: 34px; height: 34px; font-size: 18px; }
 
 #over {
   top: 40%;

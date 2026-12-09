@@ -1,17 +1,15 @@
-// v2: a swipe pad on the right rotates; touching the board places or holds.
+// v2: one finger on the board places; a second finger anywhere rotates and holds.
 (function () {
   'use strict';
   const E = window.Engine;
 
-  const SWIPE_PX = 22;       // movement that counts as a swipe on the pad
-  const FLICK_MS = 300;      // a board press this short, moving up, means hold
-  const FLICK_PX = 40;
-  const PAD_TAP_MS = 400;    // longer than this is a resting thumb, not a tap
+  const SWIPE_PX = 22;       // second finger: movement that counts as a swipe
+  const TAP_MS = 400;        // second finger: longer than this is not a tap
   const STEP_MS = 30;        // unity mode: one emulated key press per step
   const LIFT_CELLS = 2;      // floating piece sits this far above the finger
-  const HUD_PX = 70;
   const SHOWN_ROWS = 22;     // 20 visible plus 2 spawn rows
-  const MARGIN_ROWS = 3;     // touchable space under the board
+  const MARGIN_ROWS = 1.6;   // touchable space under the board
+  const SIDE_PX = 46;        // least width kept each side for hold and next
   const PREVIEWS = 5;
 
   const COLORS = {
@@ -25,8 +23,8 @@
 
   let board, nextFromBag, queue, piece, held, canHold, lines, pieces, over;
   let cursor = null;    // finger on the board
-  let swipe = null;     // finger on the pad
-  let flash = null;     // last pad action, shown briefly
+  let swipe = null;     // second finger, making gestures
+  let flash = null;     // last gesture, shown briefly
   let view;
 
   // ---- game ----
@@ -98,12 +96,17 @@
 
   function act(name) {
     if (over) return;
-    const turned = E.rotate(board, piece, { cw: 1, ccw: 3, flip: 2 }[name]);
-    if (!turned) return;
-    piece = turned;
-    // Don't let tracking pull a kicked piece back out of its slot
-    // until the finger moves again.
-    if (cursor && cursor.unity) cursor.frozen = { x: cursor.x, y: cursor.y };
+    if (name === 'hold') {
+      if (!hold()) return;
+      if (cursor) cursor.frozen = null;
+    } else {
+      const turned = E.rotate(board, piece, { cw: 1, ccw: 3, flip: 2 }[name]);
+      if (!turned) return;
+      piece = turned;
+      // Don't let tracking pull a kicked piece back out of its slot
+      // until the finger moves again.
+      if (cursor && cursor.unity) cursor.frozen = { x: cursor.x, y: cursor.y };
+    }
     follow();
     flash = { name, until: performance.now() + 250 };
     setTimeout(draw, 260);
@@ -112,8 +115,9 @@
 
   // ---- cursor ----
 
+  // Everything from the top of the field down. Above it is the cancel zone.
   function inPlay(x, y) {
-    return x >= 0 && y >= HUD_PX && x < view.w - view.pad && y <= view.h;
+    return y >= view.y + (SHOWN_ROWS - (E.H - E.HIDDEN)) * view.cell && x >= 0 && x <= view.w && y <= view.h;
   }
 
   // Top-left pixel of the floating piece's occupied cells, and their extent.
@@ -167,12 +171,12 @@
   }
 
   function startCursor(id, x, y) {
-    cursor = { id, x, y, startX: x, startY: y, at: performance.now(), unity: false, frozen: null };
+    cursor = { id, x, y, unity: false, frozen: null };
     follow();
     draw();
   }
 
-  // Tapping the pad while the board is held switches unity mode.
+  // A second-finger tap while the board is held switches unity mode.
   function toggleUnity() {
     if (!cursor || over) return;
     cursor.unity = !cursor.unity;
@@ -202,20 +206,6 @@
     draw();
   }
 
-  function flickedUp() {
-    const up = cursor.startY - cursor.y;
-    return !cursor.unity && performance.now() - cursor.at < FLICK_MS &&
-      up >= FLICK_PX && up > Math.abs(cursor.x - cursor.startX) * 1.5;
-  }
-
-  // A flick never drops, even when hold is already used up.
-  function flickHold() {
-    clearInterval(cursor.timer);
-    cursor = null;
-    if (!hold()) respawn();
-    draw();
-  }
-
   function endCursor(commit) {
     const target = commit ? planned() : null;
     clearInterval(cursor.timer);
@@ -231,17 +221,17 @@
     return [e.clientX - r.left, e.clientY - r.top];
   }
 
+  // The first finger on the board steers; any other finger makes gestures.
   canvas.addEventListener('pointerdown', e => {
     e.preventDefault();
     if (over) return;
     const [x, y] = point(e);
-    if (y < HUD_PX) return;
-    if (x >= view.w - view.pad) {
+    if (!cursor) {
+      if (!inPlay(x, y)) return;
+      startCursor(e.pointerId, x, y);
+    } else {
       if (swipe) return;
       swipe = { id: e.pointerId, x, y, done: false, at: performance.now() };
-    } else {
-      if (cursor) return;
-      startCursor(e.pointerId, x, y);
     }
     canvas.setPointerCapture(e.pointerId);
   });
@@ -251,7 +241,7 @@
     if (swipe.done || Math.hypot(dx, dy) < SWIPE_PX) return;
     swipe.done = true;   // one action per touch, fired without waiting for release
     if (Math.abs(dx) > Math.abs(dy)) act(dx > 0 ? 'cw' : 'ccw');
-    else if (dy > 0) act('flip');
+    else act(dy > 0 ? 'flip' : 'hold');
   }
 
   canvas.addEventListener('pointermove', e => {
@@ -262,13 +252,12 @@
   canvas.addEventListener('pointerup', e => {
     if (swipe && e.pointerId === swipe.id) {
       swipeMove(...point(e));
-      if (!swipe.done && performance.now() - swipe.at < PAD_TAP_MS) toggleUnity();
+      if (!swipe.done && performance.now() - swipe.at < TAP_MS) toggleUnity();
       swipe = null;
       draw();
     } else if (cursor && e.pointerId === cursor.id) {
       moveCursor(...point(e));
-      if (flickedUp()) flickHold();
-      else endCursor(true);
+      endCursor(true);
     }
   });
 
@@ -299,18 +288,14 @@
     canvas.style.width = box.width + 'px';
     canvas.style.height = box.height + 'px';
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const pad = Math.round(Math.max(84, Math.min(130, box.width * 0.25)));
-    const playW = box.width - pad;
-    const playH = box.height - HUD_PX;
     const rows = SHOWN_ROWS + MARGIN_ROWS;
-    const cell = Math.floor(Math.min((playW - 20) / E.W, playH / rows));
+    const cell = Math.floor(Math.min((box.width - 2 * SIDE_PX) / E.W, box.height / rows));
     view = {
       w: box.width,
       h: box.height,
-      pad,
       cell,
-      x: Math.floor((playW - cell * E.W) / 2),
-      y: HUD_PX + Math.floor((playH - cell * rows) / 2),
+      x: Math.floor((box.width - cell * E.W) / 2),
+      y: Math.floor((box.height - cell * rows) / 2),
     };
     draw();
   }
@@ -348,38 +333,34 @@
     ctx.fillText(str, x, y);
   }
 
-  function drawHud() {
-    const { w, pad } = view;
-    text('HOLD', pad / 2, 12);
-    if (held) drawPreview(held, pad / 2, 28, 12, canHold ? 1 : 0.35);
-    else text('flick ↑', pad / 2, 34, '#5f6884');
-    const space = (w - pad - 46) / PREVIEWS;
-    const size = Math.min(12, Math.floor(space / 4.5));
-    text('NEXT', pad + space / 2, 12);
-    queue.forEach((type, i) => drawPreview(type, pad + space * (i + 0.5), 28, size, 1));
+  // Hold and counts left of the board, next queue right of it.
+  function drawSides() {
+    const { w, x } = view;
+    const left = x / 2, right = w - x / 2;
+    const size = Math.min(12, Math.floor((x - 6) / 4));
+    text('HOLD', left, 14);
+    if (held) drawPreview(held, left, 28, size, canHold ? 1 : 0.35);
+    [['LINES', lines], ['PIECES', pieces]].forEach(([name, value], i) => {
+      text(name, left, 82 + i * 46);
+      text(String(value), left, 100 + i * 46, '#e8ebf5', '600 18px system-ui, sans-serif');
+    });
+    text('NEXT', right, 56);
+    queue.forEach((type, i) => drawPreview(type, right, 72 + i * size * 3.2, size, 1));
   }
 
-  function drawPad() {
-    const { w, pad, h } = view;
-    const centre = w - pad / 2;
-    ctx.fillStyle = swipe ? '#1b2133' : '#131724';
-    ctx.fillRect(w - pad + 2, HUD_PX, pad - 2, h - HUD_PX);
-    const mid = HUD_PX + (h - HUD_PX) * 0.65;
+  function drawHint() {
+    const { w, cell, y } = view;
+    const top = y + SHOWN_ROWS * cell;
     const lit = flash && performance.now() < flash.until ? flash.name : null;
-    const label = (name, str, x, y) =>
-      text(str, x, y, lit === name ? '#fff' : '#5f6884', (lit === name ? '700 ' : '') + '13px system-ui, sans-serif');
-    label('ccw', '← ccw', centre, mid - 12);
-    label('cw', 'cw →', centre, mid + 12);
-    label('flip', '↓ 180', centre, mid + 60);
-    if (cursor) {
-      const on = cursor.unity;
-      text(on ? 'UNITY ON' : 'tap: unity', centre, mid + 110, on ? '#fff' : '#8a93ad',
-        (on ? '700 ' : '') + '13px system-ui, sans-serif');
-    }
-    [['LINES', lines], ['PIECES', pieces]].forEach(([name, value], i) => {
-      text(name, centre, HUD_PX + 24 + i * 46);
-      text(String(value), centre, HUD_PX + 42 + i * 46, '#e8ebf5', '600 18px system-ui, sans-serif');
-    });
+    const names = { cw: 'cw →', ccw: '← ccw', flip: '180°', hold: 'hold' };
+    const first = lit ? names[lit]
+      : cursor ? '2nd finger: ←→ rotate · ↓ 180 · ↑ hold'
+      : 'hold the board to place';
+    const second = cursor
+      ? (cursor.unity ? 'tap: leave unity' : 'tap: unity') + ' · drag to top: cancel'
+      : 'release to drop';
+    text(first, w / 2, top + cell * 0.5, lit ? '#fff' : '#8a93ad');
+    text(second, w / 2, top + cell * 0.5 + 15, '#5f6884');
   }
 
   function drawBoard() {
@@ -410,9 +391,9 @@
     if (!view) return;
     const { w, h, cell } = view;
     ctx.clearRect(0, 0, w, h);
-    drawHud();
-    drawPad();
+    drawSides();
     drawBoard();
+    drawHint();
     if (!piece) return;
 
     // Standard ghost: where the physical piece would land from where it is.
