@@ -11,6 +11,8 @@
   const MARGIN_ROWS = 1.6;   // touchable space under the board
   const SIDE_PX = 46;        // least width kept each side for hold and next
   const PREVIEWS = 5;
+  const UNDO_COOLDOWN_MS = 15000;
+  const UNDO_DEPTH = 10;
 
   const COLORS = {
     I: '#31c7ef', O: '#f7d308', T: '#ad4d9c', S: '#42b642',
@@ -20,11 +22,15 @@
   const canvas = document.getElementById('screen');
   const ctx = canvas.getContext('2d');
   const overEl = document.getElementById('over');
+  const undoBtn = document.getElementById('undo');
 
   let board, nextFromBag, queue, piece, held, canHold, lines, pieces, over;
   let cursor = null;    // finger on the board
   let swipe = null;     // second finger, making gestures
   let flash = null;     // last gesture, shown briefly
+  let undoStack = [];   // a snapshot from before each placement
+  let undoReadyAt = 0;
+  let undoTimer = null;
   let view;
 
   // ---- game ----
@@ -41,7 +47,55 @@
     pieces = 0;
     over = false;
     overEl.hidden = true;
+    undoStack = [];
+    undoReadyAt = 0;
+    updateUndo();
     nextPiece();
+  }
+
+  function snapshot(type) {
+    undoStack.push({
+      board: board.map(row => row.slice()),
+      type,
+      held,
+      canHold,
+      queue: queue.slice(),
+      lines,
+      pieces,
+      bag: nextFromBag.save(),
+    });
+    if (undoStack.length > UNDO_DEPTH) undoStack.shift();
+    updateUndo();
+  }
+
+  function undo() {
+    if (!undoStack.length || performance.now() < undoReadyAt) return;
+    const s = undoStack.pop();
+    board = s.board;
+    held = s.held;
+    canHold = s.canHold;
+    queue = s.queue;
+    lines = s.lines;
+    pieces = s.pieces;
+    nextFromBag.load(s.bag);
+    over = false;
+    overEl.hidden = true;
+    piece = E.spawn(s.type);
+    if (cursor) {
+      cursor.frozen = null;
+      follow();
+    }
+    undoReadyAt = performance.now() + UNDO_COOLDOWN_MS;
+    updateUndo();
+    draw();
+  }
+
+  function updateUndo() {
+    clearInterval(undoTimer);
+    const wait = Math.ceil((undoReadyAt - performance.now()) / 1000);
+    undoBtn.disabled = !undoStack.length || wait > 0;
+    undoBtn.textContent = wait > 0 ? 'Undo ' + wait : 'Undo';
+    if (wait > 0) undoTimer = setInterval(updateUndo, 250);
   }
 
   function gameOver() {
@@ -62,6 +116,7 @@
   }
 
   function lockPiece(target) {
+    snapshot(target.type);
     const result = E.lock(board, target);
     lines += result.cleared;
     pieces++;
@@ -276,6 +331,7 @@
     canvas.addEventListener(type, e => e.preventDefault(), { passive: false });
   }
   document.getElementById('restart').addEventListener('click', reset);
+  undoBtn.addEventListener('click', undo);
   overEl.addEventListener('click', reset);
 
   // ---- drawing ----
@@ -297,6 +353,11 @@
       x: Math.floor((box.width - cell * E.W) / 2),
       y: Math.floor((box.height - cell * rows) / 2),
     };
+    // Under the lines and pieces counts.
+    const width = Math.max(40, view.x - 8);
+    undoBtn.style.width = width + 'px';
+    undoBtn.style.left = Math.floor((view.x - width) / 2) + 'px';
+    undoBtn.style.top = '164px';
     draw();
   }
 
@@ -446,5 +507,8 @@
     get view() { return view; },
     planned,
     reset,
+    undo,
+    bag: () => nextFromBag.save(),
+    cool: () => { undoReadyAt = 0; updateUndo(); },   // skips the wait, for tests
   };
 })();

@@ -169,7 +169,7 @@
   // 7-bag: every run of seven dealt from a bag contains each piece once.
   function makeBag(random = Math.random) {
     let bag = [];
-    return function next() {
+    function next() {
       if (!bag.length) {
         bag = Object.keys(SHAPES);
         for (let i = bag.length - 1; i > 0; i--) {
@@ -178,7 +178,11 @@
         }
       }
       return bag.pop();
-    };
+    }
+    // Lets undo put the bag back exactly as it was.
+    next.save = () => bag.slice();
+    next.load = saved => { bag = saved.slice(); };
+    return next;
   }
 
   const api = {

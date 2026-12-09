@@ -40,6 +40,9 @@ button {
 
 #restart { top: 6px; right: 6px; width: 34px; height: 34px; font-size: 18px; }
 
+#undo { height: 36px; font-size: 12px; }
+button:disabled { opacity: 0.4; }
+
 #over {
   top: 40%;
   left: 50%;

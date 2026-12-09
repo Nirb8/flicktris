@@ -23,6 +23,8 @@ The real piece and its usual ghost (a colored outline) are always visible.
 | Swipe up | Hold |
 | Tap | Unity mode on or off |
 
+**Undo:** the button under the counts takes back the last piece placed, including a hold made since, and restores the queue. It then needs 15 seconds to recharge. It also works after a game over.
+
 **Unity mode:** the real piece moves toward the floating piece in both directions, one left, right or down step at a time, for tucks and spins. After a spin the piece stays put until your first finger moves again. Release to drop.
 
 ## Rules
