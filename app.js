@@ -19,6 +19,9 @@
   const LOCK_DELAY_MS = 500;          // gravity locks a piece after it rests this long
   const BOUNCE_MS = 260;
   const BOUNCE_ROWS = 2;              // the board dips this far at 100% intensity
+  // Feature flag. Off: iOS Safari only ticks for a switch flipped by a real
+  // finger, never from code, so haptics can't work there for now.
+  const HAPTICS = false;
   const BUZZ_GAP_MS = 35;             // light moves are not allowed to buzz faster than this
   const DEFAULTS = {
     gravity: true, speed: 1,          // speed is in blocks per second
@@ -38,6 +41,7 @@
   const overEl = document.getElementById('over');
   const undoBtn = document.getElementById('undo');
   const menuEl = document.getElementById('menu');
+  if (!HAPTICS) document.getElementById('haptics').remove();
   const menuBtn = document.getElementById('menuBtn');
 
   let board, nextFromBag, queue, piece, held, canHold, lines, pieces, over;
@@ -116,7 +120,7 @@
   // that are display:none or far off screen.
   tickEl.style.cssText = 'position:fixed;left:0;bottom:0;width:1px;height:1px;overflow:hidden;opacity:0.01;pointer-events:none';
   tickEl.innerHTML = '<input type="checkbox" switch tabindex="-1">';
-  document.body.appendChild(tickEl);
+  if (HAPTICS) document.body.appendChild(tickEl);
   const tick = () => tickEl.click();
   const VIBRATE = { Move: () => 10, Place: () => 25, Clear: n => [30 + 15 * n, 50, 30 + 15 * n] };
   const TICKS = { Move: () => 1, Place: () => 1, Clear: n => 1 + n };   // iOS: one tick per pulse
@@ -127,7 +131,7 @@
 
   // kind: 'Place', 'Move' (light) or 'Clear' (heavy, scaled by lines).
   function buzz(kind, n = 1) {
-    if (!settings['haptic' + kind]) return;
+    if (!HAPTICS || !settings['haptic' + kind]) return;
     const now = performance.now();
     if (kind === 'Move' && (now - lastBuzz < BUZZ_GAP_MS || now < busyUntil)) return;
     lastBuzz = now;
@@ -144,7 +148,7 @@
     if (kind === 'Clear') busyUntil = now + ticks * TICK_GAP_MS;
   }
 
-  document.getElementById('hapticCode').addEventListener('click', () => canVibrate ? navigator.vibrate(25) : tick());
+  if (HAPTICS) document.getElementById('hapticCode').addEventListener('click', () => canVibrate ? navigator.vibrate(25) : tick());
 
   // ---- game ----
 

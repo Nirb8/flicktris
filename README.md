@@ -33,7 +33,7 @@ The ☰ button at the top right opens the menu. Settings are saved in the browse
 
 - **Restart**
 - **Gravity** (on by default) and **Speed** (blocks per second, default 1): the piece falls and locks after resting half a second. The game pauses while the menu is open.
-- **Haptics**, one checkbox each for a piece placed, a piece moved (light) and lines cleared (heavy). Android vibrates. iPhones have no vibration API for the web, so on iOS 18+ the game toggles a hidden switch, whose tick is the only haptic Safari gives (one tick per pulse, so a bigger clear is more ticks). That trick may be blocked on newer iOS; the menu has a real switch and a "Test from code" button to check. Ticking a box plays a sample.
+- **Haptics** are turned off for now by the `HAPTICS` feature flag at the top of `app.js`, so the menu does not show them. iOS Safari only gives a haptic when a real finger flips a switch, never from code. With the flag on, there is one checkbox each for a piece placed, a piece moved (light) and lines cleared (heavy). Android vibrates, and iOS gets a tick from a hidden switch, if that version allows it. The menu also shows a real switch and a "Test from code" button, to check which works.
 - **Board bounce** and **Intensity** (0 to 100): the board dips and returns when a piece is placed, up to two blocks at 100.
 
 ## Clears
