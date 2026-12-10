@@ -16,6 +16,7 @@
   const ATTACK = { clear: [0, 0, 1, 2, 4], T: [0, 2, 4, 6], 'T-MINI': [0, 0, 1] };
   const COMBO_ATTACK = [0, 1, 1, 2, 2, 3, 3, 4, 4, 4, 5];   // by combo count; 5 from then on
   const B2B_ATTACK = 1;
+  const SURGE_MIN = 4;   // a back-to-back chain this long or longer surges when it breaks
   const PERFECT_ATTACK = 10;
   const BURSTS = [0, 3, 6, 10, 16];   // explosions by lines cleared; doubled for T-spins
   const BURST_MS = 400;               // each explosion is ten frames of 40 ms
@@ -283,6 +284,7 @@
     const perfect = hit.perfect;
     if (perfect) label.push('PERFECT CLEAR');
     if (hit.combo > 0) label.push(hit.combo + ' COMBO');
+    if (hit.surge) label.push('SURGE ' + hit.surge);
     if (hit.sent) label.push('+' + hit.sent);
     if (label.length) {
       const color = perfect ? '#f7d308' : kind ? COLORS[target.type] : '#e8ebf5';
@@ -320,28 +322,32 @@
   }
 
   // Lines sent by a placement, updating the back-to-back and combo chains.
-  // Quads and T-spins that clear are 'difficult' and chain back-to-back;
-  // any other clear breaks the chain, and a placement that clears nothing
-  // leaves it alone. Spins by other pieces count as plain clears.
+  // Quads and spins that clear are 'difficult' and chain back-to-back.
+  // Spins by pieces other than T score as minis (all-spin). Any other clear
+  // breaks the chain, and a chain of SURGE_MIN or more then surges: it
+  // sends its length on top. A placement that clears nothing leaves it alone.
   function attack(kind, result) {
     const n = result.cleared;
     if (!n) {
       combo = -1;
-      return { sent: 0, b2b: 0, combo: 0, perfect: false };
+      return { sent: 0, b2b: 0, combo: 0, surge: 0, perfect: false };
     }
-    const tspin = kind === 'T' || kind === 'T-MINI';
-    let sent = tspin && ATTACK[kind][n] !== undefined ? ATTACK[kind][n] : ATTACK.clear[n];
-    if (tspin || n === 4) {
+    const table = kind === 'T' ? ATTACK.T : kind ? ATTACK['T-MINI'] : ATTACK.clear;
+    let sent = table[n] !== undefined ? table[n] : ATTACK.clear[n];
+    let surge = 0;
+    if (kind || n === 4) {
       b2b++;
       if (b2b > 0) sent += B2B_ATTACK;
     } else {
+      if (b2b >= SURGE_MIN) surge = b2b;
       b2b = -1;
     }
+    sent += surge;
     combo++;
     sent += COMBO_ATTACK[Math.min(combo, COMBO_ATTACK.length - 1)];
     const perfect = board.every(row => row.every(c => c === null));
     if (perfect) sent += PERFECT_ATTACK;
-    return { sent, b2b: Math.max(b2b, 0), combo, perfect };
+    return { sent, b2b: Math.max(b2b, 0), combo, surge, perfect };
   }
 
   function lockPiece(target) {

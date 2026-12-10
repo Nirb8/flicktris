@@ -44,18 +44,19 @@ Clears also set off explosions from the cleared rows, in the colors of the block
 
 ## Score
 
-Score counts the attack sent, the lines a modern versus game would send to an opponent:
+Score counts the attack sent, the lines a modern versus game would send to an opponent. It follows the guideline table, with TETR.IO's all-spin and back-to-back surge:
 
 | Clear | Sent |
 | --- | --- |
 | Single / double / triple / quad | 0 / 1 / 2 / 4 |
-| T-spin mini single / mini double | 0 / 1 |
+| T-spin mini single / mini double, and any other piece's spin (all-spin) | 0 / 1 (a triple scores as a plain triple) |
 | T-spin single / double / triple | 2 / 4 / 6 |
 | Back-to-back (B2B) | +1 |
+| Surge: a B2B chain of ×4 or more breaking | + the chain length |
 | Combo 1, 2, 3, 4 ... | +0, 1, 1, 2, 2, 3, 3, 4, 4, 4, then 5 |
 | Perfect clear | +10 |
 
-A quad or a T-spin that clears lines is a difficult clear. Two difficult clears in a row, with no other line clears between them, are back-to-back. A placement that clears nothing keeps the chain going; any other line clear breaks it. Spins by pieces other than T score as plain clears. A combo is each clear in a row after the first, and a placement that clears nothing ends it. The clear text shows B2B (×n for a longer chain), the combo and the lines sent. Undo puts the score back too.
+A quad or a spin by any piece that clears lines is a difficult clear. Two difficult clears in a row, with no other line clears between them, are back-to-back. A placement that clears nothing keeps the chain going; any other line clear breaks it. If the chain had reached B2B ×4 or more, the clear that breaks it surges, adding the chain length (the ×n) to what it sends. A combo is each clear in a row after the first, and a placement that clears nothing ends it. The clear text shows B2B (×n for a longer chain), the combo, any surge and the lines sent. Undo puts the score back too. There is no garbage multiplier, since the game is single player.
 
 ## Rules
 
