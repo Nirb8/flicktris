@@ -12,6 +12,7 @@ The real piece and its usual ghost (a colored outline) are always visible.
 
 - **Press and drag:** a floating piece follows your finger, the real piece follows it sideways, and a white-outlined ghost shows where it will land. Release to hard drop. A tap drops right away.
 - **Cancel:** drag up above the field and release.
+- **Release guard:** a finger often slides a little as it lifts off. On release, the piece drops where your finger was 80 ms earlier, so that slide can't misdrop it. Releasing above the field still cancels.
 
 **Second finger**, anywhere, while the first is down:
 
@@ -33,6 +34,7 @@ The ☰ button at the top right opens the menu. Settings are saved in the browse
 
 - **Restart**
 - **Gravity** (on by default) and **Speed** (blocks per second, default 1): the piece falls and locks after resting half a second. The game pauses while the menu is open.
+- **Release guard** (milliseconds, default 80, 0 to turn it off): how much finger movement just before a release is ignored.
 - **Soft drop** speed (blocks per second, default 9). Without gravity, a soft-dropped piece doesn't lock until you release.
 - **Haptics** are turned off for now by the `HAPTICS` feature flag at the top of `app.js`, so the menu does not show them. iOS Safari only gives a haptic when a real finger flips a switch, never from code. With the flag on, there is one checkbox each for a piece placed, a piece moved (light) and lines cleared (heavy). Android vibrates, and iOS gets a tick from a hidden switch, if that version allows it. The menu also shows a real switch and a "Test from code" button, to check which works.
 - **Board bounce** and **Intensity** (0 to 100): the board dips and returns when a piece is placed, up to two blocks at 100.

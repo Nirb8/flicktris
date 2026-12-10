@@ -5,6 +5,7 @@
   const E = window.Engine;
 
   const SWIPE_PX = 22;       // second finger: movement that counts as a swipe
+  const TRAIL_MS = 400;      // finger positions kept for the release guard
   const LIFT_CELLS = 2;      // floating piece sits this far above the finger
   const SHOWN_ROWS = 22;     // 20 visible plus 2 spawn rows
   const MARGIN_ROWS = 1.6;   // touchable space under the board
@@ -32,6 +33,7 @@
   const DEFAULTS = {
     gravity: true, speed: 1,          // speeds are in blocks per second
     softSpeed: 9,
+    slipGuard: 80,                    // ms of finger movement ignored just before a release
     hapticPlace: false, hapticMove: false, hapticClear: false,
     bounce: false, bounceAmount: 50,
   };
@@ -77,10 +79,12 @@
       if (saved && typeof saved[key] === typeof DEFAULTS[key]) settings[key] = saved[key];
     }
   } catch (e) { /* storage blocked or corrupt: use the defaults */ }
-  const LIMITS = { speed: [0.1, 20], softSpeed: [1, 60], bounceAmount: [0, 100] };
-  const clamp = (key, v) => Math.min(LIMITS[key][1], Math.max(LIMITS[key][0], key === 'bounceAmount' ? Math.round(v) : v));
+  const LIMITS = { speed: [0.1, 20], softSpeed: [1, 60], slipGuard: [0, 300], bounceAmount: [0, 100] };
+  const WHOLE = ['slipGuard', 'bounceAmount'];
+  const clamp = (key, v) => Math.min(LIMITS[key][1], Math.max(LIMITS[key][0], WHOLE.includes(key) ? Math.round(v) : v));
   settings.speed = clamp('speed', settings.speed);
   settings.softSpeed = clamp('softSpeed', settings.softSpeed);
+  settings.slipGuard = clamp('slipGuard', settings.slipGuard);
   settings.bounceAmount = Math.min(100, Math.max(0, settings.bounceAmount));
 
   const fields = [...menuEl.querySelectorAll('[data-key]')];
@@ -535,7 +539,7 @@
 
   function startCursor(id, x, y) {
     clockRun(true);
-    cursor = { id, x, y };
+    cursor = { id, x, y, trail: [{ t: performance.now(), x, y }] };
     follow();
     draw();
   }
@@ -544,10 +548,35 @@
     const wasIn = inPlay(cursor.x, cursor.y);
     cursor.x = x;
     cursor.y = y;
+    // Recent positions, for the release guard; the oldest kept is from before the window.
+    const now = performance.now();
+    cursor.trail.push({ t: now, x, y });
+    while (cursor.trail.length > 1 && cursor.trail[1].t < now - TRAIL_MS) cursor.trail.shift();
     // Leaving the play area cancels and puts the piece back at the top.
     if (wasIn && !inPlay(x, y)) respawn();
     follow();
     draw();
+  }
+
+  // A finger often slides a little as it lifts off. On release, go back to
+  // where the finger was settings.slipGuard ms ago, so that slide can't move
+  // the drop. Releasing above the field still cancels.
+  function releaseCursor(x, y) {
+    moveCursor(x, y);
+    const cut = performance.now() - settings.slipGuard;
+    if (settings.slipGuard > 0 && inPlay(cursor.x, cursor.y)) {
+      let at = cursor.trail[0];
+      for (const s of cursor.trail) {
+        if (s.t > cut) break;
+        at = s;
+      }
+      if (inPlay(at.x, at.y)) {
+        cursor.x = at.x;
+        cursor.y = at.y;
+        follow();
+      }
+    }
+    endCursor(true);
   }
 
   function endCursor(commit) {
@@ -602,8 +631,7 @@
       swipes.delete(e.pointerId);
       draw();
     } else if (cursor && e.pointerId === cursor.id) {
-      moveCursor(...point(e));
-      endCursor(true);
+      releaseCursor(...point(e));
     }
   });
 
