@@ -1,11 +1,10 @@
-// v2: one finger on the board places; a second finger anywhere rotates and holds.
+// v2: one finger on the board places; a second finger anywhere rotates, holds
+// and, held down, soft drops.
 (function () {
   'use strict';
   const E = window.Engine;
 
   const SWIPE_PX = 22;       // second finger: movement that counts as a swipe
-  const TAP_MS = 400;        // second finger: longer than this is not a tap
-  const STEP_MS = 30;        // unity mode: one emulated key press per step
   const LIFT_CELLS = 2;      // floating piece sits this far above the finger
   const SHOWN_ROWS = 22;     // 20 visible plus 2 spawn rows
   const MARGIN_ROWS = 1.6;   // touchable space under the board
@@ -23,6 +22,7 @@
   const BURST_SPREAD_MS = 180;        // explosions start at random moments within this
   const TEXT_MS = 1000;
   const LOCK_DELAY_MS = 500;          // gravity locks a piece after it rests this long
+  const SOFT_LOCK_FACTOR = 2;         // ...and this many times longer once it has been soft dropped
   const BOUNCE_MS = 260;
   const BOUNCE_ROWS = 2;              // the board dips this far at 100% intensity
   // Feature flag. Off: iOS Safari only ticks for a switch flipped by a real
@@ -30,7 +30,8 @@
   const HAPTICS = false;
   const BUZZ_GAP_MS = 35;             // light moves are not allowed to buzz faster than this
   const DEFAULTS = {
-    gravity: true, speed: 1,          // speed is in blocks per second
+    gravity: true, speed: 1,          // speeds are in blocks per second
+    softSpeed: 9,
     hapticPlace: false, hapticMove: false, hapticClear: false,
     bounce: false, bounceAmount: 50,
   };
@@ -51,10 +52,11 @@
   const menuBtn = document.getElementById('menuBtn');
 
   let board, nextFromBag, queue, piece, held, canHold, lines, pieces, over;
-  let score, b2b, combo;
-  let clock;   // play time for PPS: { ms banked, from: running since, or null }   // b2b and combo count up from 0 at their second clear; -1 is none
+  let score, b2b, combo;   // b2b and combo count up from 0 at their second clear; -1 is none
+  let clock;   // play time for PPS: { ms banked, from: running since, or null }
   let cursor = null;    // finger on the board
-  let swipe = null;     // second finger, making gestures
+  const swipes = new Map();   // other fingers, by pointer id: gestures, or held for soft drop
+  let softened = false; // the piece has been soft dropped, so it locks more slowly
   let flash = null;     // last gesture, shown briefly
   let menuOpen = false;
   let bounceT0 = null;  // when the board last dipped
@@ -75,7 +77,10 @@
       if (saved && typeof saved[key] === typeof DEFAULTS[key]) settings[key] = saved[key];
     }
   } catch (e) { /* storage blocked or corrupt: use the defaults */ }
-  settings.speed = Math.min(20, Math.max(0.1, settings.speed));
+  const LIMITS = { speed: [0.1, 20], softSpeed: [1, 60], bounceAmount: [0, 100] };
+  const clamp = (key, v) => Math.min(LIMITS[key][1], Math.max(LIMITS[key][0], key === 'bounceAmount' ? Math.round(v) : v));
+  settings.speed = clamp('speed', settings.speed);
+  settings.softSpeed = clamp('softSpeed', settings.softSpeed);
   settings.bounceAmount = Math.min(100, Math.max(0, settings.bounceAmount));
 
   const fields = [...menuEl.querySelectorAll('[data-key]')];
@@ -95,7 +100,7 @@
       } else {
         const v = parseFloat(f.value);
         if (!Number.isFinite(v)) return;   // half-typed; keep the old value
-        settings[key] = key === 'speed' ? Math.min(20, Math.max(0.1, v)) : Math.min(100, Math.max(0, Math.round(v)));
+        settings[key] = clamp(key, v);
       }
       try { localStorage.setItem('flicktris.settings', JSON.stringify(settings)); } catch (e) { /* storage blocked */ }
       // Ticking a haptic box plays a sample, so it can be felt straight away.
@@ -178,9 +183,8 @@
   // ---- game ----
 
   function reset() {
-    clearInterval(cursor && cursor.timer);
     cursor = null;
-    swipe = null;
+    swipes.clear();
     board = E.emptyBoard();
     nextFromBag = E.makeBag();
     queue = Array.from({ length: PREVIEWS }, nextFromBag);
@@ -236,10 +240,8 @@
     over = false;
     overEl.hidden = true;
     piece = E.spawn(s.type);
-    if (cursor) {
-      cursor.frozen = null;
-      follow();
-    }
+    softened = false;
+    follow();
     undoReadyAt = performance.now() + UNDO_COOLDOWN_MS;
     updateUndo();
     draw();
@@ -261,6 +263,7 @@
 
   function enter(type) {
     spin = null;
+    softened = false;
     piece = E.spawn(type);
     if (E.collides(board, piece)) gameOver();
   }
@@ -269,10 +272,7 @@
     canHold = true;
     enter(queue.shift());
     queue.push(nextFromBag());
-    if (cursor) {   // a finger still down carries over to the new piece
-      cursor.frozen = null;
-      follow();
-    }
+    follow();   // a finger still down carries over to the new piece
     draw();
   }
 
@@ -408,8 +408,9 @@
     return true;
   }
 
-  // Back to the top, keeping the rotation.
   // Gravity: the piece falls, and locks where it lands after a short rest.
+  // A finger held as well as the one on the board soft drops: the piece falls
+  // at the soft drop speed, and its lock delay grows for the rest of its life.
   let lastTick = performance.now();
   let fall = 0;
   let restSince = null;
@@ -419,13 +420,16 @@
     const now = performance.now();
     const dt = Math.min(now - lastTick, 100);
     lastTick = now;
-    if (!settings.gravity || over || menuOpen || !piece) {
+    const soft = softDropping();
+    if (soft) softened = true;
+    if ((!settings.gravity && !soft) || over || menuOpen || !piece) {
       fall = 0;
       restSince = null;
       return;
     }
-    clockRun(true);   // gravity is playing, so the clock runs
-    fall += (dt / 1000) * settings.speed;
+    clockRun(true);   // the piece is falling, so the clock runs
+    const speed = Math.max(soft ? settings.softSpeed : 0, settings.gravity ? settings.speed : 0);
+    fall += (dt / 1000) * speed;
     let fell = false;
     while (fall >= 1) {
       fall -= 1;
@@ -434,7 +438,7 @@
       piece = next;
       fell = true;
     }
-    const resting = E.collides(board, { ...piece, y: piece.y + 1 });
+    const resting = settings.gravity && E.collides(board, { ...piece, y: piece.y + 1 });   // no gravity: no locking
     const key = piece.x + ',' + piece.y + ',' + piece.rot;
     if (!resting) {
       restSince = null;
@@ -442,7 +446,7 @@
     } else if (restSince === null || key !== restKey) {
       restSince = now;   // landed, or moved while resting: the timer starts over
       restKey = key;
-    } else if (now - restSince >= LOCK_DELAY_MS) {
+    } else if (now - restSince >= LOCK_DELAY_MS * (softened ? SOFT_LOCK_FACTOR : 1)) {
       restSince = null;
       lockPiece(piece);
       return;
@@ -452,6 +456,7 @@
 
   setInterval(gravityTick, 50);
 
+  // Back to the top, keeping the rotation.
   function respawn() {
     spin = null;
     const fresh = E.spawn(piece.type);
@@ -462,7 +467,6 @@
     if (over) return;
     if (name === 'hold') {
       if (!hold()) return;
-      if (cursor) cursor.frozen = null;
     } else {
       const turn = { cw: 1, ccw: 3, flip: 2 }[name];
       const turned = E.rotate(board, piece, turn);
@@ -470,9 +474,6 @@
       piece = turned;
       spin = { x: turned.x, y: turned.y, rot: turned.rot, kick: turned.kick, turn };
       buzz('Move');
-      // Don't let tracking pull a kicked piece back out of its slot
-      // until the finger moves again.
-      if (cursor && cursor.unity) cursor.frozen = { x: cursor.x, y: cursor.y };
     }
     follow();
     flash = { name, until: performance.now() + 250 };
@@ -510,55 +511,32 @@
     return { column, x: column - f.min, y: row - f.minY };
   }
 
-  function tracking() {
-    const goal = snapped();
-    return E.reach(board, piece, goal.x, goal.y);
-  }
-
   // Where the piece ends up if the finger lifts now, or null.
   function planned() {
     if (over || !cursor) return null;
     if (!inPlay(cursor.x, cursor.y)) return null;
-    if (cursor.unity) return E.drop(board, cursor.frozen ? piece : tracking().goal);
     return E.drop(board, piece);
   }
 
-  // Outside unity mode the physical piece tracks the finger sideways only.
+  // The physical piece tracks the finger sideways only; it falls by itself.
   function follow() {
-    if (!cursor || cursor.unity || over || !inPlay(cursor.x, cursor.y)) return;
+    if (!cursor || over || !piece || !inPlay(cursor.x, cursor.y)) return;
     const before = piece.x;
     piece = E.shiftTo(board, piece, snapped().column);
     if (piece.x !== before) buzz('Move');
   }
 
-  function step() {
-    if (!cursor || cursor.frozen || over || !inPlay(cursor.x, cursor.y)) return;
-    const { path } = tracking();
-    if (!path.length) return;
-    piece = path[0];
-    buzz('Move');
-    draw();
+  // Soft drop: the board is held, and so is another finger that has not swiped.
+  function softDropping() {
+    if (!cursor || !inPlay(cursor.x, cursor.y)) return false;
+    for (const s of swipes.values()) if (!s.done) return true;
+    return false;
   }
 
   function startCursor(id, x, y) {
     clockRun(true);
-    cursor = { id, x, y, unity: false, frozen: null };
+    cursor = { id, x, y };
     follow();
-    draw();
-  }
-
-  // A second-finger tap while the board is held switches unity mode.
-  function toggleUnity() {
-    if (!cursor || over) return;
-    cursor.unity = !cursor.unity;
-    cursor.frozen = null;
-    clearInterval(cursor.timer);
-    if (cursor.unity) {
-      cursor.timer = setInterval(step, STEP_MS);
-    } else {
-      respawn();   // back to the top, then sideways to the finger again
-      follow();
-    }
     draw();
   }
 
@@ -566,20 +544,14 @@
     const wasIn = inPlay(cursor.x, cursor.y);
     cursor.x = x;
     cursor.y = y;
-    const f = cursor.frozen;
-    if (f && Math.hypot(x - f.x, y - f.y) > view.cell / 2) cursor.frozen = null;
     // Leaving the play area cancels and puts the piece back at the top.
-    if (wasIn && !inPlay(x, y)) {
-      respawn();
-      cursor.frozen = null;
-    }
+    if (wasIn && !inPlay(x, y)) respawn();
     follow();
     draw();
   }
 
   function endCursor(commit) {
     const target = commit ? planned() : null;
-    clearInterval(cursor.timer);
     cursor = null;
     if (target) lockPiece(target);
     draw();
@@ -592,7 +564,8 @@
     return [e.clientX - r.left, e.clientY - r.top];
   }
 
-  // The first finger on the board steers; any other finger makes gestures.
+  // The first finger on the board steers. Any other finger swipes, or held
+  // down without swiping, soft drops; a third finger can swipe meanwhile.
   canvas.addEventListener('pointerdown', e => {
     e.preventDefault();
     if (menuOpen) return toggleMenu(false);
@@ -602,30 +575,31 @@
       if (!inPlay(x, y)) return;
       startCursor(e.pointerId, x, y);
     } else {
-      if (swipe) return;
-      swipe = { id: e.pointerId, x, y, done: false, at: performance.now() };
+      swipes.set(e.pointerId, { x, y, done: false });
+      draw();
     }
     canvas.setPointerCapture(e.pointerId);
   });
 
-  function swipeMove(x, y) {
+  function swipeMove(swipe, x, y) {
     const dx = x - swipe.x, dy = y - swipe.y;
     if (swipe.done || Math.hypot(dx, dy) < SWIPE_PX) return;
-    swipe.done = true;   // one action per touch, fired without waiting for release
+    swipe.done = true;   // one action per touch, fired without waiting for release; ends its soft drop
     if (Math.abs(dx) > Math.abs(dy)) act(dx > 0 ? 'cw' : 'ccw');
     else act(dy > 0 ? 'flip' : 'hold');
   }
 
   canvas.addEventListener('pointermove', e => {
-    if (swipe && e.pointerId === swipe.id) swipeMove(...point(e));
+    const swipe = swipes.get(e.pointerId);
+    if (swipe) swipeMove(swipe, ...point(e));
     else if (cursor && e.pointerId === cursor.id) moveCursor(...point(e));
   });
 
   canvas.addEventListener('pointerup', e => {
-    if (swipe && e.pointerId === swipe.id) {
-      swipeMove(...point(e));
-      if (!swipe.done && performance.now() - swipe.at < TAP_MS) toggleUnity();
-      swipe = null;
+    const swipe = swipes.get(e.pointerId);
+    if (swipe) {
+      swipeMove(swipe, ...point(e));
+      swipes.delete(e.pointerId);
       draw();
     } else if (cursor && e.pointerId === cursor.id) {
       moveCursor(...point(e));
@@ -634,7 +608,7 @@
   });
 
   canvas.addEventListener('pointercancel', e => {
-    if (swipe && e.pointerId === swipe.id) swipe = null;
+    if (swipes.delete(e.pointerId)) draw();
     else if (cursor && e.pointerId === cursor.id) {
       respawn();
       endCursor(false);
@@ -744,9 +718,7 @@
     const first = lit ? names[lit]
       : cursor ? '2nd finger: ←→ rotate · ↓ 180 · ↑ hold'
       : 'hold the board to place';
-    const second = cursor
-      ? (cursor.unity ? 'tap: leave unity' : 'tap: unity') + ' · drag to top: cancel'
-      : 'release to drop';
+    const second = cursor ? 'hold: soft drop · drag to top: cancel' : 'release to drop';
     text(first, w / 2, top + cell * 0.5, lit ? '#fff' : '#8a93ad');
     text(second, w / 2, top + cell * 0.5 + 15, '#5f6884');
   }
@@ -862,7 +834,8 @@
     });
 
     // Physical piece: dimmed while only the ghosts are being steered.
-    ctx.globalAlpha = cursor && !cursor.unity ? 0.25 : 1;
+    const soft = softDropping();
+    ctx.globalAlpha = cursor && !soft ? 0.25 : 1;
     eachCell(piece, (px, py) => square(px, py, cell, COLORS[piece.type]));
     ctx.globalAlpha = 1;
 
@@ -881,12 +854,12 @@
     if (cursor && !over) {
       if (inPlay(cursor.x, cursor.y)) {
         const f = floating();
-        ctx.globalAlpha = cursor.unity ? 0.4 : 0.65;
+        ctx.globalAlpha = soft ? 0.4 : 0.65;
         for (const [cx, cy] of E.CELLS[piece.type][piece.rot]) {
           square(f.left + (cx - f.min) * cell, f.top + (cy - f.minY) * cell, cell, COLORS[piece.type]);
         }
         ctx.globalAlpha = 1;
-        if (cursor.unity) text('UNITY', view.x + (E.W * cell) / 2, view.y + 3 * cell, '#fff', '700 13px system-ui, sans-serif');
+        if (soft) text('SOFT DROP', view.x + (E.W * cell) / 2, view.y + 3 * cell, '#fff', '700 13px system-ui, sans-serif');
       } else {
         text('release to cancel', view.x + (E.W * cell) / 2, view.y + 3 * cell, '#ef6b6b', '600 14px system-ui, sans-serif');
       }
