@@ -651,11 +651,11 @@
       x: Math.floor((box.width - cell * E.W) / 2),
       y: Math.floor((box.height - cell * rows) / 2),
     };
-    // Under the score, lines and pieces counts.
+    // Under the score, back-to-back, lines and pieces counts.
     const width = Math.max(40, view.x - 8);
     undoBtn.style.width = width + 'px';
     undoBtn.style.left = Math.floor((view.x - width) / 2) + 'px';
-    undoBtn.style.top = '210px';
+    undoBtn.style.top = '256px';
     draw();
   }
 
@@ -699,9 +699,16 @@
     const size = Math.min(12, Math.floor((x - 6) / 4));
     text('HOLD', left, 14);
     if (held) drawPreview(held, left, 28, size, canHold ? 1 : 0.35);
-    [['SCORE', score], ['LINES', lines], ['PIECES', pieces]].forEach(([name, value], i) => {
+    // The back-to-back streak turns gold once breaking it would surge.
+    const streak = Math.max(b2b, 0);
+    [
+      ['SCORE', score],
+      ['B2B', '×' + streak, streak >= SURGE_MIN ? '#f7d308' : streak > 0 ? '#e8ebf5' : '#5f6884'],
+      ['LINES', lines],
+      ['PIECES', pieces],
+    ].forEach(([name, value, color], i) => {
       text(name, left, 82 + i * 46);
-      text(String(value), left, 100 + i * 46, '#e8ebf5', '600 18px system-ui, sans-serif');
+      text(String(value), left, 100 + i * 46, color || '#e8ebf5', '600 18px system-ui, sans-serif');
     });
     text('NEXT', right, 56);
     queue.forEach((type, i) => drawPreview(type, right, 72 + i * size * 3.2, size, 1));
