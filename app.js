@@ -51,7 +51,8 @@
   const menuBtn = document.getElementById('menuBtn');
 
   let board, nextFromBag, queue, piece, held, canHold, lines, pieces, over;
-  let score, b2b, combo;   // b2b and combo count up from 0 at their second clear; -1 is none
+  let score, b2b, combo;
+  let clock;   // play time for PPS: { ms banked, from: running since, or null }   // b2b and combo count up from 0 at their second clear; -1 is none
   let cursor = null;    // finger on the board
   let swipe = null;     // second finger, making gestures
   let flash = null;     // last gesture, shown briefly
@@ -104,8 +105,25 @@
   }
   showSettings();
 
+  // The PPS clock starts at the first touch or lock of a game, and stops
+  // while the menu is open and once the game is over.
+  function clockRun(on) {
+    const now = performance.now();
+    if (!on && clock.from !== null) {
+      clock.ms += now - clock.from;
+      clock.from = null;
+    } else if (on && clock.from === null && !over && !menuOpen) {
+      clock.from = now;
+    }
+  }
+  const playMs = () => clock.ms + (clock.from === null ? 0 : performance.now() - clock.from);
+  const pps = () => (pieces && playMs() > 0 ? pieces / (playMs() / 1000) : 0);
+  setInterval(() => { if (clock.from !== null) draw(); }, 250);   // PPS keeps falling while idle
+
   function toggleMenu(open) {
+    if (open) clockRun(false);
     menuOpen = open;
+    if (!open && (clock.ms > 0 || pieces > 0)) clockRun(true);
     menuEl.hidden = !open;
     menuBtn.setAttribute('aria-expanded', open);
   }
@@ -170,6 +188,7 @@
     lines = 0;
     pieces = 0;
     score = 0;
+    clock = { ms: 0, from: null };
     b2b = -1;
     combo = -1;
     over = false;
@@ -235,6 +254,7 @@
   }
 
   function gameOver() {
+    clockRun(false);
     over = true;
     overEl.hidden = false;
   }
@@ -404,6 +424,7 @@
       restSince = null;
       return;
     }
+    clockRun(true);   // gravity is playing, so the clock runs
     fall += (dt / 1000) * settings.speed;
     let fell = false;
     while (fall >= 1) {
@@ -520,6 +541,7 @@
   }
 
   function startCursor(id, x, y) {
+    clockRun(true);
     cursor = { id, x, y, unity: false, frozen: null };
     follow();
     draw();
@@ -651,7 +673,7 @@
       x: Math.floor((box.width - cell * E.W) / 2),
       y: Math.floor((box.height - cell * rows) / 2),
     };
-    // Under the score, back-to-back, lines and pieces counts.
+    // Under the score, back-to-back, PPS and pieces counts.
     const width = Math.max(40, view.x - 8);
     undoBtn.style.width = width + 'px';
     undoBtn.style.left = Math.floor((view.x - width) / 2) + 'px';
@@ -704,7 +726,7 @@
     [
       ['SCORE', score],
       ['B2B', '×' + streak, streak >= SURGE_MIN ? '#f7d308' : streak > 0 ? '#e8ebf5' : '#5f6884'],
-      ['LINES', lines],
+      ['PPS', pps().toFixed(2)],
       ['PIECES', pieces],
     ].forEach(([name, value, color], i) => {
       text(name, left, 82 + i * 46);
@@ -878,6 +900,8 @@
   // For poking at the game from the console and from tests.
   window.flicktris = {
     get state() { return { board, piece, queue, held, lines, pieces, score, b2b, combo, over }; },
+    pps,
+    playMs,
     get view() { return view; },
     planned,
     attack,
