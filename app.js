@@ -12,6 +12,11 @@
   const SIDE_PX = 46;        // least width kept each side for hold and next
   const PREVIEWS = 5;
   const CLEAR_NAMES = ['', 'SINGLE', 'DOUBLE', 'TRIPLE', 'QUAD'];
+  // Attack (lines sent), as in modern guideline games. Score is the total.
+  const ATTACK = { clear: [0, 0, 1, 2, 4], T: [0, 2, 4, 6], 'T-MINI': [0, 0, 1] };
+  const COMBO_ATTACK = [0, 1, 1, 2, 2, 3, 3, 4, 4, 4, 5];   // by combo count; 5 from then on
+  const B2B_ATTACK = 1;
+  const PERFECT_ATTACK = 10;
   const BURSTS = [0, 3, 6, 10, 16];   // explosions by lines cleared; doubled for T-spins
   const BURST_MS = 400;               // each explosion is ten frames of 40 ms
   const BURST_SPREAD_MS = 180;        // explosions start at random moments within this
@@ -45,6 +50,7 @@
   const menuBtn = document.getElementById('menuBtn');
 
   let board, nextFromBag, queue, piece, held, canHold, lines, pieces, over;
+  let score, b2b, combo;   // b2b and combo count up from 0 at their second clear; -1 is none
   let cursor = null;    // finger on the board
   let swipe = null;     // second finger, making gestures
   let flash = null;     // last gesture, shown briefly
@@ -162,6 +168,9 @@
     held = null;
     lines = 0;
     pieces = 0;
+    score = 0;
+    b2b = -1;
+    combo = -1;
     over = false;
     overEl.hidden = true;
     undoStack = [];
@@ -181,6 +190,9 @@
       queue: queue.slice(),
       lines,
       pieces,
+      score,
+      b2b,
+      combo,
       bag: nextFromBag.save(),
     });
     if (undoStack.length > UNDO_DEPTH) undoStack.shift();
@@ -196,6 +208,9 @@
     queue = s.queue;
     lines = s.lines;
     pieces = s.pieces;
+    score = s.score;
+    b2b = s.b2b;
+    combo = s.combo;
     nextFromBag.load(s.bag);
     spin = null;
     over = false;
@@ -259,13 +274,16 @@
     return stuck ? target.type : null;
   }
 
-  function celebrate(target, kind, result) {
+  function celebrate(target, kind, result, hit) {
     const now = performance.now();
     const label = [];
+    if (hit.b2b > 0) label.push(hit.b2b > 1 ? 'B2B ×' + hit.b2b : 'B2B');
     if (kind) label.push(kind === 'T' ? 'T-SPIN' : kind === 'T-MINI' ? 'T-SPIN MINI' : kind + '-SPIN');
     if (result.cleared) label.push(CLEAR_NAMES[result.cleared]);
-    const perfect = board.every(row => row.every(c => c === null));
+    const perfect = hit.perfect;
     if (perfect) label.push('PERFECT CLEAR');
+    if (hit.combo > 0) label.push(hit.combo + ' COMBO');
+    if (hit.sent) label.push('+' + hit.sent);
     if (label.length) {
       const color = perfect ? '#f7d308' : kind ? COLORS[target.type] : '#e8ebf5';
       effects.push({ kind: 'text', lines: label, color, t0: now });
@@ -301,13 +319,40 @@
     requestAnimationFrame(tick);
   }
 
+  // Lines sent by a placement, updating the back-to-back and combo chains.
+  // Quads and T-spins that clear are 'difficult' and chain back-to-back;
+  // any other clear breaks the chain, and a placement that clears nothing
+  // leaves it alone. Spins by other pieces count as plain clears.
+  function attack(kind, result) {
+    const n = result.cleared;
+    if (!n) {
+      combo = -1;
+      return { sent: 0, b2b: 0, combo: 0, perfect: false };
+    }
+    const tspin = kind === 'T' || kind === 'T-MINI';
+    let sent = tspin && ATTACK[kind][n] !== undefined ? ATTACK[kind][n] : ATTACK.clear[n];
+    if (tspin || n === 4) {
+      b2b++;
+      if (b2b > 0) sent += B2B_ATTACK;
+    } else {
+      b2b = -1;
+    }
+    combo++;
+    sent += COMBO_ATTACK[Math.min(combo, COMBO_ATTACK.length - 1)];
+    const perfect = board.every(row => row.every(c => c === null));
+    if (perfect) sent += PERFECT_ATTACK;
+    return { sent, b2b: Math.max(b2b, 0), combo, perfect };
+  }
+
   function lockPiece(target) {
     snapshot(target.type);
     const kind = classifySpin(target);
     const result = E.lock(board, target);
     lines += result.cleared;
     pieces++;
-    if (kind || result.cleared) celebrate(target, kind, result);
+    const hit = attack(kind, result);
+    score += hit.sent;
+    if (kind || result.cleared) celebrate(target, kind, result, hit);
     if (result.cleared && settings.hapticClear) buzz('Clear', result.cleared);
     else buzz('Place');
     if (settings.bounce && settings.bounceAmount > 0) {
@@ -600,11 +645,11 @@
       x: Math.floor((box.width - cell * E.W) / 2),
       y: Math.floor((box.height - cell * rows) / 2),
     };
-    // Under the lines and pieces counts.
+    // Under the score, lines and pieces counts.
     const width = Math.max(40, view.x - 8);
     undoBtn.style.width = width + 'px';
     undoBtn.style.left = Math.floor((view.x - width) / 2) + 'px';
-    undoBtn.style.top = '164px';
+    undoBtn.style.top = '210px';
     draw();
   }
 
@@ -648,7 +693,7 @@
     const size = Math.min(12, Math.floor((x - 6) / 4));
     text('HOLD', left, 14);
     if (held) drawPreview(held, left, 28, size, canHold ? 1 : 0.35);
-    [['LINES', lines], ['PIECES', pieces]].forEach(([name, value], i) => {
+    [['SCORE', score], ['LINES', lines], ['PIECES', pieces]].forEach(([name, value], i) => {
       text(name, left, 82 + i * 46);
       text(String(value), left, 100 + i * 46, '#e8ebf5', '600 18px system-ui, sans-serif');
     });
@@ -819,9 +864,10 @@
 
   // For poking at the game from the console and from tests.
   window.flicktris = {
-    get state() { return { board, piece, queue, held, lines, pieces, over }; },
+    get state() { return { board, piece, queue, held, lines, pieces, score, b2b, combo, over }; },
     get view() { return view; },
     planned,
+    attack,
     reset,
     undo,
     get effects() { return effects; },

@@ -42,6 +42,21 @@ A line clear or a spin pops up its name across the top of the board, rising and 
 
 Clears also set off explosions from the cleared rows, in the colors of the blocks: 3, 6, 10 or 16 for one to four lines, doubled for a T-spin.
 
+## Score
+
+Score counts the attack sent, the lines a modern versus game would send to an opponent:
+
+| Clear | Sent |
+| --- | --- |
+| Single / double / triple / quad | 0 / 1 / 2 / 4 |
+| T-spin mini single / mini double | 0 / 1 |
+| T-spin single / double / triple | 2 / 4 / 6 |
+| Back-to-back (B2B) | +1 |
+| Combo 1, 2, 3, 4 ... | +0, 1, 1, 2, 2, 3, 3, 4, 4, 4, then 5 |
+| Perfect clear | +10 |
+
+A quad or a T-spin that clears lines is a difficult clear. Two difficult clears in a row, with no other line clears between them, are back-to-back. A placement that clears nothing keeps the chain going; any other line clear breaks it. Spins by pieces other than T score as plain clears. A combo is each clear in a row after the first, and a placement that clears nothing ends it. The clear text shows B2B (×n for a longer chain), the combo and the lines sent. Undo puts the score back too.
+
 ## Rules
 
 SRS rotation and wall kicks (SRS+ kicks for 180°), 7-bag randomizer, hold, five previews, gravity (can be turned off in the menu).
